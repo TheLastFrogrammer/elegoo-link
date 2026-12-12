@@ -102,7 +102,7 @@ public final class CloudCameraActivity extends Activity {
         // Side by side normally; stacked at large font sizes, so no label breaks mid-word.
         boolean stack = getResources().getConfiguration().fontScale >= 1.3f;
         LinearLayout buttons = new LinearLayout(this); buttons.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL); buttons.setGravity(Gravity.CENTER); buttons.setPadding(pad, pad / 2, pad, pad / 2);
-        snapshot = new Button(this); snapshot.setText("Save snapshot to phone…"); snapshot.setAllCaps(false); snapshot.setEnabled(false);
+        snapshot = new Button(this); snapshot.setText("Save snapshot…"); snapshot.setAllCaps(false); snapshot.setEnabled(false);
         snapshot.setOnClickListener(v -> web.evaluateJavascript("snapshot()", null));
         retry = new Button(this); retry.setText("Try again"); retry.setAllCaps(false); retry.setVisibility(View.GONE); retry.setOnClickListener(v -> retry(serial));
         Button close = new Button(this); close.setText("Close camera"); close.setAllCaps(false); close.setOnClickListener(v -> finish());
@@ -184,11 +184,11 @@ public final class CloudCameraActivity extends Activity {
     }
 
     // The buttons exist only once the page is set up; the early messages (no printer, no WebView) come before them.
-    private void showNormal(String text) { status.setText(text); status.setTextColor(NORMAL); if (retry != null) retry.setVisibility(View.GONE); }
+    private void showNormal(String text) { status.setText(text); status.setTextColor(NORMAL); if (retry != null) retry.setVisibility(View.GONE); if (snapshot != null) snapshot.setVisibility(View.VISIBLE); }
     private void showProblem(String text) {
         status.setText(text); status.setTextColor(PROBLEM);
         if (retry != null) retry.setVisibility(View.VISIBLE);
-        if (snapshot != null) snapshot.setEnabled(false);
+        if (snapshot != null) { snapshot.setEnabled(false); snapshot.setVisibility(View.GONE); }
     }
 
     /** A button's place in the row, or in the stack at large font sizes, with a small gap around it. */
@@ -211,7 +211,7 @@ public final class CloudCameraActivity extends Activity {
         if (m.isEmpty()) return "";
         if (m.startsWith("Connecting to the camera")) return "Connecting to the printer's camera through Elegoo's cloud. This usually takes under 20 seconds.";
         if (m.startsWith("Connected. Waiting")) return "Connected. Waiting for the printer to send video. If nothing appears within about 15 seconds, the printer's camera may be turned off.";
-        if (m.startsWith("The printer is not sending")) return "No video from the printer. Check its connection, then tap Try again. If Camera check keeps failing, wait until the print finishes before you restart the printer, then tap Try again.";
+        if (m.startsWith("The printer is not sending")) return "No video from the printer. Check the connection. If you need to restart the printer, wait until the print ends, then tap Try again.";
         if (m.startsWith("The printer stopped")) return "The printer stopped sending video. Check that it is still on and connected to the internet, then tap Try again.";
         if (m.startsWith("The printer left")) return "The printer left the camera connection. Check that it is still on and connected to the internet, then tap Try again.";
         if (m.contains("UID_BANNED")) return "This account was in the camera twice at once (another camera view was still open), so the camera service closed one. Close the other view, then tap Try again.";

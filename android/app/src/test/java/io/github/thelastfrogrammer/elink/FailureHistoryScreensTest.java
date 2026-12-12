@@ -108,6 +108,8 @@ public class FailureHistoryScreensTest {
         Rig rig = rig("dark", 5);
         rig.service.cloudStatus.getJSONObject("machine_status").put("sub_status", BedMesh.PROBING);
         render(rig.activity);
+        assertEquals(View.VISIBLE, item(rig.activity, "meshProgress").getVisibility());
+        assertTrue(item(rig.activity, "meshProgress").isEnabled());
         Field field = MainActivity.class.getDeclaredField("upkeepCard"); field.setAccessible(true);
         View card = (View) field.get(rig.activity);
         Button mesh = buttons(card, "Bed mesh…").get(0);

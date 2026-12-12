@@ -60,6 +60,19 @@ const server = http.createServer((q, r) => {
     await page.evaluate(() => plate.select(0)); await page.waitForTimeout(200);
     if (shots) await page.screenshot({ path: path.join(shots, 'plate-gimbal.png') });
 
+    // On a phone, a drag through a small model's centre must move it, never tilt or resize it.
+    await page.setViewportSize({ width: 360, height: 300 });
+    await page.waitForTimeout(200);
+    if (shots) await page.screenshot({ path: path.join(shots, 'plate-phone.png') });
+    const initial = await placement();
+    await page.mouse.move(180, 138); await page.mouse.down();
+    await page.mouse.move(206, 146, { steps: 6 }); await page.mouse.up();
+    const movedByBody = await placement();
+    if (movedByBody.x === initial.x || movedByBody.y === initial.y || movedByBody.down ||
+        movedByBody.rotation !== initial.rotation || movedByBody.scale !== initial.scale)
+      fail('dragging the centre changed the wrong property: ' + JSON.stringify(movedByBody));
+    await page.evaluate((p) => { plate.scene.placements[0] = p; plate.redraw(); }, initial);
+    await page.setViewportSize({ width: 480, height: 480 }); await page.waitForTimeout(200);
     let before = await placement(); await drag('x', 60, 0); let after = await placement();
     if (!(Math.abs(after.x - before.x) > 3) || after.y !== before.y) fail('the X arrow did not move along X only: ' + JSON.stringify([before, after]));
 

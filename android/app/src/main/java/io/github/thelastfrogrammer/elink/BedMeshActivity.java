@@ -87,7 +87,10 @@ public final class BedMeshActivity extends PlainScreen {
         String result = printer == null ? "" : cloud ? printer.cloudMeshProgress() : printer.localMeshProblem();
         captureCard.setVisibility(cloud || active || reported || !result.isEmpty() ? android.view.View.VISIBLE : android.view.View.GONE);
         captureBar.setVisibility(active || reported ? android.view.View.VISIBLE : android.view.View.GONE);
+        // During a run, progress replaces the disabled start action and its redundant explanation.
         if (active || reported) {
+            levelButton.setVisibility(android.view.View.GONE);
+            levelReason.setVisibility(android.view.View.GONE);
             captureTitle.setText(cloud ? "Leveling live · Cloud" : "Leveling live · LAN");
             captureBar.setIndeterminate(!cloud || points == 0 || points > expected);
             captureBar.setMax(expected);
@@ -102,7 +105,7 @@ public final class BedMeshActivity extends PlainScreen {
         }
         captureTitle.setText(cloud ? "Cloud capture" : "Leveling capture");
         captureDetail.setText(!result.isEmpty() ? result : cloud && printer.cloudLiveOn
-            ? "Cloud live updates connected. You can start Auto-level on the printer."
+            ? "Live updates connected. Ready to receive probe points."
             : "Waiting for cloud live updates. Periodic status checks cannot collect probe points.");
     }
 
@@ -147,8 +150,7 @@ public final class BedMeshActivity extends PlainScreen {
     private void render() {
         content.removeAllViews();
         A11y.heading(label(content, "Bed mesh", 22, ink, true));
-        label(content, "The bed's shape each time the printer levels it: before a print (when levelling is on) or from Auto-level bed. The map is rebuilt "
-            + "from what the printer reports while it probes; the only command sent from here is the levelling you ask for.", 14, muted, false);
+        label(content, "Follow leveling as it happens and compare saved maps.", 14, muted, false);
         captureCard = card();
         captureTitle = label(captureCard, "", 15, ink, true); A11y.heading(captureTitle);
         captureBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -162,10 +164,8 @@ public final class BedMeshActivity extends PlainScreen {
         if (all.isEmpty()) {
             LinearLayout empty = card();
             label(empty, "No bed mesh yet", 15, ink, true);
-            label(empty, "Tap Level the bed and capture above (or start Auto-level on the printer). Through the cloud (experimental) the button waits "
-                + "until live updates are connected, since only they carry the probe points. The map appears here when probing ends.", 13, muted, false);
-            label(empty, "This works from the head positions the printer reports while probing. It was worked out on firmware 02.01.01.13 by others; "
-                + "other firmware may report differently, and the app says so in Diagnostics if a levelling gives no map.", 12, muted, false);
+            label(empty, "Start Auto-level here or on the printer. The map appears when probing finishes. Cloud capture needs live updates.", 13, muted, false);
+            label(empty, "Maps use reported head positions. Firmware support varies. If no map appears, check Diagnostics.", 12, muted, false);
             return;
         }
         shown = Math.max(0, Math.min(shown, all.size() - 1));

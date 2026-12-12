@@ -357,6 +357,13 @@
       if (inView) {
         const x = Math.max(margin, Math.min(width - w - margin, c[0] - w / 2));
         options = [[x, box[1] - h - 6], [x, box[3] + 6], [x, box[1] - 2 * h - 12], [x, box[3] + h + 12]];
+        if (gimbal.on && !layMode && item.members.includes(selected)) {
+          // Keep the clickable name off the tilt rings, especially on a small model.
+          const p = scene.placements[selected], r = rect(p);
+          const span = handleRadius(r) + 4;
+          const top = screenPoint([p.x, p.y, r[4] / 2 + Math.max(span, r[4] / 2 + 8)], viewProj);
+          if (top) options.unshift([x, Math.min(box[1], top[1] - 16) - h - 6]);
+        }
       } else {
         // Pinned to the edge the model lies towards, with an arrow that way.
         const dx = c ? c[0] - width / 2 : 0, dy = c ? c[1] - height / 2 : height, horizontal = Math.abs(dx) / width >= Math.abs(dy) / height;
@@ -391,7 +398,7 @@
     if (n >= 3) return;
     try { localStorage.setItem("plateHints", String(n + 1)); } catch (e) { }
     hint.style.whiteSpace = "pre-line";
-    hint.textContent = "Drag a model to move it\nDrag empty space to turn the view \u00B7 two fingers to move and zoom \u00B7 double-tap to reset";
+    hint.textContent = "Drag model to move · Drag bed to orbit\nPinch to zoom · Double-tap to reset";
     hint.style.display = "block";
   }
   function hideHint() { hint.style.display = "none"; }
@@ -516,7 +523,8 @@
     const c = transform(viewProj, [(b[0] + b[2]) / 2, b[1] - 8, 0], 1);
     if (c[3] <= 0.001) { frontLabel.style.display = "none"; return; }
     const x = (c[0] / c[3] * 0.5 + 0.5) * canvas.clientWidth, y = (0.5 - c[1] / c[3] * 0.5) * canvas.clientHeight;
-    const inside = x > 20 && x < canvas.clientWidth - 20 && y > 10 && y < canvas.clientHeight - 10;
+    const bottom = hint.style.display === "block" ? canvas.clientHeight - hint.offsetHeight - 22 : canvas.clientHeight - 10;
+    const inside = x > 24 && x < canvas.clientWidth - 24 && y > 10 && y < bottom;
     frontLabel.style.display = inside ? "block" : "none";
     frontLabel.style.left = x + "px"; frontLabel.style.top = y + "px";
   }
@@ -616,17 +624,28 @@
     const h = size / 2, q = [C[0] - h, C[1] - h, C[0] + h, C[1] + h];
     return { kind, tris: quad(q, C[2]), pick: [C, C] };
   }
+  function pixelSize() {
+    return 2 * camera.distance * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, canvas.clientHeight);
+  }
+  function handleRadius(r) {
+    // Keep small parts draggable on phone screens. Use projected CSS pixels so zooming out
+    // doesn't collapse the rotation rings and the scale grip into a single touch target.
+    const minRadius = Math.min(58, Math.min(canvas.clientWidth, canvas.clientHeight) * 0.18);
+    return Math.max(minRadius * pixelSize(), Math.max(r[2] - r[0], r[3] - r[1]) / 2 + 6);
+  }
   function gimbalParts(p) {
-    const r = rect(p), w = r[2] - r[0], d = r[3] - r[1], h = r[4];
-    const R = Math.max(12, Math.max(w, d) / 2 + 6), band = Math.max(1.2, camera.distance * 0.006);
+    const r = rect(p), h = r[4], unit = pixelSize();
+    const R = handleRadius(r), band = 3 * unit;
+    const stem = R + 6 * unit, tip = stem + Math.max(26 * unit, R * 0.4);
+    const grip = (R + 24 * unit) * Math.SQRT1_2;
     const T = Math.max(R, h / 2 + 8), C = [p.x, p.y, h / 2];
     return [
       ringPart("z", [p.x, p.y, 0.15], [1, 0, 0], [0, 1, 0], R, band),
       ringPart("tx", C, [0, 1, 0], [0, 0, 1], T, band),
       ringPart("ty", C, [1, 0, 0], [0, 0, 1], T, band),
-      arrowPart("x", [p.x, p.y, 0.25], [1, 0], R + 3, R + 3 + Math.max(16, R * 0.5), band * 1.3),
-      arrowPart("y", [p.x, p.y, 0.25], [0, 1], R + 3, R + 3 + Math.max(16, R * 0.5), band * 1.3),
-      squarePart("s", [p.x + R * 0.7071 + 5, p.y - R * 0.7071 - 5, 0.3], Math.max(5, band * 4)),
+      arrowPart("x", [p.x, p.y, 0.25], [1, 0], stem, tip, band * 1.3),
+      arrowPart("y", [p.x, p.y, 0.25], [0, 1], stem, tip, band * 1.3),
+      squarePart("s", [p.x + grip, p.y - grip, 0.3], 18 * unit),
     ];
   }
   let gimbalVao, gimbalBuffer, gimbalBytes = 0;
@@ -663,6 +682,9 @@
   function gimbalAt(clientX, clientY) {
     const p = current(); if (!p || !gimbal.on || layMode || !objectOf(p)) return null;
     const box = canvas.getBoundingClientRect(), x = clientX - box.left, y = clientY - box.top, { viewProj } = matrices();
+    // Leave a direct-move zone at the pivot even when a tilt ring projects across it.
+    const pivot = screenPoint([p.x, p.y, rect(p)[4] / 2], viewProj);
+    if (pivot && Math.hypot(x - pivot[0], y - pivot[1]) < 15) return null;
     let best = null, bestDistance = 24;
     for (const part of gimbalParts(p)) {
       const points = part.pick.map((q) => q && screenPoint(q, viewProj));

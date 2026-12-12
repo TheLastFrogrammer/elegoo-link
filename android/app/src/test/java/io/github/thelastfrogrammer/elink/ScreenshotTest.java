@@ -96,7 +96,7 @@ public class ScreenshotTest {
             service.cloudOnline = 1; service.cloudCheckedAt = System.currentTimeMillis() - 4000; service.cloudStatus = printing();
             service.cloudReportedAt = service.cloudCheckedAt; service.cloudOnlineSignal = true; service.cloudLiveOn = true;
             service.cloudStatus.put("led", new JSONObject().put("status", 1));
-            service.feedback = CloudControl.CONTROL_DISCONNECTED;
+            service.feedback = theme.equals("dark") ? CloudControl.CONTROL_DISCONNECTED : "";
             service.canvas = new org.json.JSONObject("{\"auto_refill\":true,\"active_canvas_id\":0,\"active_tray_id\":1,\"canvas_list\":[{\"canvas_id\":0,\"connected\":1,\"tray_list\":["
                 + "{\"tray_id\":0,\"filament_type\":\"PLA\",\"filament_name\":\"PLA Matte\",\"filament_color\":\"#D02828\",\"min_nozzle_temp\":190,\"max_nozzle_temp\":230},"
                 + "{\"tray_id\":1,\"filament_type\":\"PLA\",\"filament_name\":\"PLA\",\"filament_color\":\"#F0F0F0\",\"min_nozzle_temp\":190,\"max_nozzle_temp\":230},"
@@ -108,7 +108,7 @@ public class ScreenshotTest {
             for (int i = 0; i < names.length; i++) {
                 page.invoke(activity, i); render.invoke(activity);
                 View root = activity.getWindow().getDecorView();
-                int width = 1080, height = i == 4 ? 5200 : 2340;
+                int width = 1080, height = 2340;
                 root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
                 root.layout(0, 0, width, height);
                 Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);

@@ -408,6 +408,8 @@ public final class MainActivity extends Activity {
         // The chamber light beside them while a print runs, when the printer reports it: one tap sends one command, as Light on/off below.
         printLight = rowButton(printRow, "Light on", () -> light(!lightIsOn), false); printLight.setVisibility(View.GONE);
         faults = A11y.assertive(label(hero, "", 14, ERROR, true));
+        meshProgress = button(hero, "View bed mesh", () -> startActivity(new Intent(this, BedMeshActivity.class)));
+        meshProgress.setVisibility(View.GONE);
         // Filament fed so far, and the finish time by what past prints took against the printer's estimate.
         printNotes = label(hero, "", 13, MUTED, false); printNotes.setVisibility(View.GONE);
         // Which G-code this phone holds for the running print: the exact one chosen, one matching by name, or none.
@@ -503,7 +505,7 @@ public final class MainActivity extends Activity {
         emergencyButton(status);
         tuningSection = section(PRINTER, "Temperatures, fans & speed", "Heater targets, fans and print speed");
         filamentSection = section(PRINTER, "Filament", "Load or unload filament and CANVAS trays");
-        motionSection = section(PRINTER, "Move & calibrate", "Home, move axes, level the bed, run a vibration test and a full self-check");
+        motionSection = section(PRINTER, "Move & calibrate", "Bed mesh, auto-level, axes, vibration and self-check");
         reportsSection = section(PRINTER, "Everything the printer reports", "Every value in its latest status, live");
         hybridSection = section(PRINTER, "Local and cloud together", "Your Wi-Fi and the Elegoo cloud: camera, files, LAN Only switching and tests");
         currentSection = tuningSection.body;
@@ -2654,7 +2656,7 @@ public final class MainActivity extends Activity {
         if (!toolpath) { toolpathPreview.release(); monitorCameraTried = false; }
         render();
     }
-    private Button monitorHide; private LinearLayout printNav; private NavRow navToolpath, navSlice, navOptions, navRecording, navAgain, navCanvas, navRefresh; private long fileSourceAt; private String fileSourceFor = ""; private String feedbackTarget = "";
+    private Button meshProgress, monitorHide; private LinearLayout printNav; private NavRow navToolpath, navSlice, navOptions, navRecording, navAgain, navCanvas, navRefresh; private long fileSourceAt; private String fileSourceFor = ""; private String feedbackTarget = "";
     private void buildHomeAssistant() {
         currentSection = haSection.body;
         LinearLayout others = card("Other apps");
@@ -3193,10 +3195,10 @@ public final class MainActivity extends Activity {
             setTile(statRemaining, StatusPresentation.span(remaining));
             setTile(statLayer, layers > 0 ? print.optInt("current_layer", 0) + " / " + layers : "—");
             String done = !live || remaining < 0 || resumable ? "" : "Done at " + StatusPresentation.doneAt(System.currentTimeMillis(), remaining, Locale.getDefault(), TimeZone.getDefault());
-            doneText.setText(done); doneText.setContentDescription(done.isEmpty() ? null : done + (live ? "" : ", out of date"));
+            doneText.setText(done); doneText.setContentDescription(done.isEmpty() ? null : done);
             String basis = remaining < 0 || machine == null ? "" : FinishTimes.basis(FinishTimes.current, machine.optDouble("progress", Double.NaN));
-            String notes = printNotes(remaining);
-            if (!basis.isEmpty()) notes += (notes.isEmpty() ? "" : "\n") + basis;
+            String notes = printNotes(done.isEmpty() ? -1 : remaining);
+            if (!done.isEmpty() && !basis.isEmpty()) notes += (notes.isEmpty() ? "" : "\n") + basis;
             printNotes.setText(notes); printNotes.setVisibility(notes.isEmpty() ? View.GONE : View.VISIBLE);
             detail.setText(live ? "" : "Showing the last reading. Controls wait for an update.");
         } else {
@@ -3204,6 +3206,14 @@ public final class MainActivity extends Activity {
             doneText.setText("");
             detail.setText("");
             printNotes.setVisibility(View.GONE);
+        }
+        boolean leveling = printer != null && (printer.meshCapturing() || live && BedMesh.probing(snapshot));
+        meshProgress.setVisibility(leveling ? View.VISIBLE : View.GONE);
+        if (leveling) {
+            int points = printer.meshCapturing() ? printer.meshProbeLocations() : 0;
+            String progress = points == 0 ? "View leveling progress" : "Bed mesh · " + points + (points == 1 ? " point" : " points");
+            meshProgress.setText(progress + "  ›");
+            if (!inJobNow) job.setText("");
         }
         detail.setVisibility(detail.length() == 0 ? View.GONE : View.VISIBLE);
         job.setVisibility(job.length() == 0 ? View.GONE : View.VISIBLE);
@@ -3242,7 +3252,7 @@ public final class MainActivity extends Activity {
         monitorHide.setText(toolpathShown ? "Hide preview" : "Hide camera"); monitorShow.setText(toolpathShown ? "Show preview" : "Show camera");
         if (!toolpathShown && cloud && !ownCamera && addedSource == null && cloudVideo == null && CloudVideo.emptyStreak(printer.cloudSerial) >= 2) {
             monitorCameraInfo.setText("No cloud video received on the last " + CloudVideo.emptyStreak(printer.cloudSerial) + " attempts. Tap Watch camera to try again.");
-            monitorCameraInfo.setTextColor(ERROR); monitorCameraInfo.setVisibility(View.VISIBLE);
+            monitorCameraInfo.setTextColor(AMBER); monitorCameraInfo.setVisibility(View.VISIBLE);
         } else if (monitorCameraInfo.getText().toString().startsWith("No cloud video received on the last ")) monitorCameraInfo.setText("");
         if (monitorCameraInfo.getText().length() == 0) monitorCameraInfo.setVisibility(View.GONE);
         // Hide camera only while there is a picture to hide; otherwise Watch camera stands alone.
