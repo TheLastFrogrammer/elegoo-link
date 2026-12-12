@@ -118,6 +118,51 @@ public class ScreenshotTest {
                 + "{\"tray_id\":3,\"filament_type\":\"\",\"filament_color\":\"\"}]}]}");
             Method render = MainActivity.class.getDeclaredMethod("render"); render.setAccessible(true);
             Method page = MainActivity.class.getDeclaredMethod("selectPage", int.class); page.setAccessible(true);
+            String priorNotice=service.feedback;
+            page.invoke(activity,0);
+            service.feedback="";
+            render.invoke(activity);
+            View screen=activity.getWindow().getDecorView();
+            android.widget.ScrollView scrolling=(android.widget.ScrollView)fieldOf(activity,"mainScroll");
+            screen.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
+            screen.layout(0,0,width,height);
+            screen.getViewTreeObserver().dispatchOnPreDraw();
+            scrolling.scrollTo(0,0);
+            draw(screen,width,height,new File(out,prefix+"live-"+theme+".png"));
+            int[] before=new int[2],after=new int[2];
+            ((View)fieldOf(activity,"stop")).getLocationInWindow(before);
+            Field channel=PrinterService.class.getDeclaredField("cloudControl"); channel.setAccessible(true);
+            Object original=channel.get(service);
+            CloudControl lost=new CloudControl(()->{throw new java.io.IOException("offline");},()->null,
+                (java.util.concurrent.ScheduledExecutorService)fieldOf(service,"cloudWorker"));
+            Field reason=CloudControl.class.getDeclaredField("ended"); reason.setAccessible(true);
+            reason.set(lost,CloudControl.CONTROL_DISCONNECTED);
+            channel.set(service,lost);
+            service.feedback="Pause · "+CloudControl.CONTROL_DISCONNECTED+" "+CloudControl.OUTCOME_UNKNOWN;
+            render.invoke(activity);
+            draw(screen,width,height,new File(out,prefix+"uncertain-"+theme+".png"));
+            ((View)fieldOf(activity,"stop")).getLocationInWindow(after);
+            org.junit.Assert.assertArrayEquals(before,after);
+            android.widget.TextView badge=(android.widget.TextView)fieldOf(activity,"summary");
+            float density=badge.getResources().getDisplayMetrics().density;
+            org.junit.Assert.assertTrue(badge.getPaddingLeft()>=8*density);
+            org.junit.Assert.assertTrue(badge.getHeight()>=48*density);
+            service.trayReadResult(false,"No reply");
+            Field api=PrinterService.class.getDeclaredField("cloudApi"); api.setAccessible(true);
+            Object oldApi=api.get(service);
+            api.set(service,new CloudApi(false,new CloudLogin.Account("id","test","test","test",0,0),"test",null));
+            ((View)fieldOf(activity,"summary")).performClick();
+            android.app.AlertDialog panel=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            View sheet=panel.getWindow().getDecorView();
+            draw(sheet,width,height,new File(out,prefix+"connection-"+theme+".png"));
+            service.cloudOnline=0;
+            service.cloudReportedAt=System.currentTimeMillis()-180000;
+            render.invoke(activity);
+            draw(sheet,width,height,new File(out,prefix+"offline-"+theme+".png"));
+            panel.dismiss(); channel.set(service,original); service.cloudOnline=1; api.set(service,oldApi);
+            service.cloudReportedAt=service.cloudCheckedAt; service.trayReadResult(true,"");
+            service.feedback=priorNotice;
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
             String[] names = {"print", "printer", "files", "history", "settings", "temps", "path", "finder"};
             for (int i = 0; i < names.length; i++) {
                 page.invoke(activity, i < 5 ? i : 0); render.invoke(activity);
@@ -159,44 +204,6 @@ public class ScreenshotTest {
                 File file = new File(out, prefix + names[i] + "-" + theme + ".png"); file.getParentFile().mkdirs();
                 try (FileOutputStream stream = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream); }
             }
-            page.invoke(activity,0);
-            service.feedback="";
-            render.invoke(activity);
-            View screen=activity.getWindow().getDecorView();
-            android.widget.ScrollView scrolling=(android.widget.ScrollView)fieldOf(activity,"mainScroll");
-            screen.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
-            screen.layout(0,0,width,height);
-            screen.getViewTreeObserver().dispatchOnPreDraw();
-            scrolling.scrollTo(0,0);
-            draw(screen,width,height,new File(out,prefix+"live-"+theme+".png"));
-            int[] before=new int[2],after=new int[2];
-            ((View)fieldOf(activity,"stop")).getLocationInWindow(before);
-            Field channel=PrinterService.class.getDeclaredField("cloudControl"); channel.setAccessible(true);
-            Object original=channel.get(service);
-            CloudControl lost=new CloudControl(()->{throw new java.io.IOException("offline");},()->null,
-                (java.util.concurrent.ScheduledExecutorService)fieldOf(service,"cloudWorker"));
-            Field reason=CloudControl.class.getDeclaredField("ended"); reason.setAccessible(true);
-            reason.set(lost,CloudControl.CONTROL_DISCONNECTED);
-            channel.set(service,lost);
-            service.feedback="Pause · "+CloudControl.CONTROL_DISCONNECTED+" "+CloudControl.OUTCOME_UNKNOWN;
-            render.invoke(activity);
-            draw(screen,width,height,new File(out,prefix+"uncertain-"+theme+".png"));
-            ((View)fieldOf(activity,"stop")).getLocationInWindow(after);
-            org.junit.Assert.assertArrayEquals(before,after);
-            service.trayReadResult(false,"No reply");
-            Field api=PrinterService.class.getDeclaredField("cloudApi"); api.setAccessible(true);
-            Object oldApi=api.get(service);
-            api.set(service,new CloudApi(false,new CloudLogin.Account("id","test","test","test",0,0),"test",null));
-            ((View)fieldOf(activity,"summary")).performClick();
-            android.app.AlertDialog panel=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-            View sheet=panel.getWindow().getDecorView();
-            draw(sheet,width,height,new File(out,prefix+"connection-"+theme+".png"));
-            service.cloudOnline=0;
-            service.cloudReportedAt=System.currentTimeMillis()-180000;
-            render.invoke(activity);
-            draw(sheet,width,height,new File(out,prefix+"offline-"+theme+".png"));
-            panel.dismiss(); channel.set(service,original); service.cloudOnline=1; api.set(service,oldApi);
-            service.cloudReportedAt=service.cloudCheckedAt; service.trayReadResult(true,"");
             detailShots(activity,service,out,prefix,theme,width,height);
         }
     }

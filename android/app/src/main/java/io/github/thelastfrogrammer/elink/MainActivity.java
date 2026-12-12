@@ -1089,7 +1089,6 @@ public final class MainActivity extends Activity {
                     : missed>0 ? "No picture on " + missed + (missed==1 ? " attempt." : " attempts.") + " Try Watch camera on Print."
                     : "Off · open Watch camera on Print");
             traysLine.setVisibility(printer.trayFailures>0 && !printer.canvasFresh() ? View.VISIBLE : View.GONE);
-
         };
         updateLinkPanel.run();
         linkPanel.show();
@@ -3706,7 +3705,7 @@ public final class MainActivity extends Activity {
         connection.setText(printer == null ? "Preparing connection service…" : printer.connection);
         if (ready) chip(summary, printer.pinProbe() ? "Local · read-only" : "Local", TEAL);
         else if (connecting) chip(summary, "Connecting…", AMBER);
-        else if (cloudFresh || settling) chip(summary, printer.cloudCommandLinkDropped() ? "Cloud !" : "Cloud", printer.cloudCommandLinkDropped() ? AMBER : TEAL);
+        else if (cloudFresh || settling) chip(summary, "Cloud", printer.cloudCommandLinkDropped() ? AMBER : TEAL);
         else if (cloud && printer.cloudOnline == 0) chip(summary, "Printer offline", MUTED);
         else chip(summary, cloud ? "Waiting for printer" : "Not connected", MUTED);
         if (connecting && !printer.host().equals(host.getText().toString())) { host.setText(printer.host()); access.setText(""); }
@@ -3824,9 +3823,10 @@ public final class MainActivity extends Activity {
         if (cloud && cloudOk && !Showcase.running() && (cloudFresh || settling)) {
             String age = StatusPresentation.age(printer.cloudReportedAt > 0 ? printer.cloudReportedAt : printer.cloudCheckedAt, System.currentTimeMillis());
             String source = printer.cloudLiveOn ? "Live updates" : "Periodic checks";
-            String controls = printer.checkingControls ? "Connecting controls…" : settling ? "Updating after command…" : printer.cloudCommandBusy() ? "Sending command…"
-                : printer.cloudCommandLinkDropped() ? "Controls offline · tap Cloud" : source;
-            reachText = controls + (age.isEmpty() ? "" : " · " + (printer.cloudReportedAt > 0 ? "reported " : "checked ") + age);
+            String controls = printer.checkingControls ? "Connecting controls…" : settling ? "Updating after command…" : printer.cloudCommandBusy() ? "Sending command…" : source;
+            reachText = printer.cloudCommandLinkDropped() && !printer.checkingControls && !printer.cloudCommandBusy() && !settling
+                ? "Controls offline · tap Cloud for details"
+                : controls + (age.isEmpty() ? "" : " · " + (printer.cloudReportedAt > 0 ? "reported " : "checked ") + age);
         }
         if (!reachText.contentEquals(reach.getText())) reach.setText(reachText);
         reach.setVisibility(reachText.isEmpty() ? View.GONE : View.VISIBLE); reach.setTextColor(live || reachText.isEmpty() ? MUTED : AMBER);
@@ -5093,8 +5093,10 @@ public final class MainActivity extends Activity {
     private void chip(TextView view, String text, int color) {
         // Light theme: the text is a darker shade of the colour on a fainter tint, so it stays above 4.5:1 on the page and card backgrounds.
         int text_ = dark ? color : darker(color);
+        if (view==summary && text.contentEquals(view.getText()) && view.getCurrentTextColor()==text_ && view.getBackground()!=null) return;
         view.setText(text); view.setTextColor(text_);
         GradientDrawable shape = new GradientDrawable(); shape.setCornerRadius(dp(12)); shape.setColor((color & 0x00ffffff) | (dark ? 0x26000000 : 0x14000000)); view.setBackground(view == summary ? new android.graphics.drawable.InsetDrawable(shape,0,dp(9),0,dp(9)) : shape);
+        if (view == summary) view.setPadding(dp(11),dp(9),dp(11),dp(9));
     }
     /** A group heading inside a card, set apart from the controls above it. */
     private void subheading(LinearLayout parent, String text) {
