@@ -38,7 +38,8 @@ final class SectionJumps extends HorizontalScrollView {
         int index = targets.size();
         targets.add(target);
         Button b = new Button(getContext());
-        b.setText(title); b.setTextSize(14); b.setAllCaps(false); b.setSingleLine();
+        b.setText(title); b.setTextSize(14); b.setAllCaps(false); b.setMaxLines(1);
+        b.setGravity(android.view.Gravity.CENTER);
         b.setMinWidth(dp(48)); b.setMinimumWidth(dp(48)); b.setMinHeight(dp(48)); b.setMinimumHeight(dp(48));
         b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         b.setStateListAnimator(null); b.setPadding(dp(12),0,dp(12),0);

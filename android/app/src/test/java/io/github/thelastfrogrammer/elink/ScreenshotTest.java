@@ -268,7 +268,8 @@ public class ScreenshotTest {
         decor.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
         decor.layout(0,0,width,height);
         ((android.widget.ScrollView)fieldOf(slice,"scroll")).scrollTo(0,result.getTop());
-        draw(decor,width,height,new File(out,prefix+"result"+suffix));
+        decor.getViewTreeObserver().dispatchOnPreDraw();
+        Bitmap resultScreen=draw(decor,width,height,new File(out,prefix+"result"+suffix));
         SectionJumps tabs=(SectionJumps)fieldOf(slice,"jumps");
         android.widget.Button selectedTab=(android.widget.Button)((android.view.ViewGroup)tabs.getChildAt(0)).getChildAt(3);
         org.junit.Assert.assertTrue(selectedTab.isSelected());
@@ -276,6 +277,15 @@ public class ScreenshotTest {
         org.junit.Assert.assertNotNull(selectedTab.getLayout());
         org.junit.Assert.assertTrue(selectedTab.getLeft()>=tabs.getScrollX());
         org.junit.Assert.assertTrue(selectedTab.getRight()<=tabs.getScrollX()+tabs.getWidth());
+        // A button can have text and a measured Layout but draw only its background.
+        int[] xy=new int[2]; selectedTab.getLocationInWindow(xy);
+        int inkPixels=0;
+        for (int y=selectedTab.getHeight()/4;y<selectedTab.getHeight()*3/4;y++)
+            for (int x=selectedTab.getWidth()/6;x<selectedTab.getWidth()*5/6;x++) {
+                int pixel=resultScreen.getPixel(xy[0]+x,xy[1]+y);
+                if (Math.abs(android.graphics.Color.green(pixel)-android.graphics.Color.green(selectedTab.getCurrentTextColor()))<25) inkPixels++;
+            }
+        org.junit.Assert.assertTrue("Result label missing, ink pixels="+inkPixels,inkPixels>30);
         noArgs(slice,"clearResult");
         org.junit.Assert.assertTrue(outputs.isEmpty());
         org.junit.Assert.assertEquals(View.GONE,result.getVisibility());
@@ -357,12 +367,13 @@ public class ScreenshotTest {
         return activity;
     }
 
-    private static void draw(View root, int width, int height, File file) throws Exception {
+    private static Bitmap draw(View root, int width, int height, File file) throws Exception {
         root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
         root.layout(0, 0, width, height);
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         root.draw(new Canvas(bitmap)); file.getParentFile().mkdirs();
         try (FileOutputStream stream = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream); }
+        return bitmap;
     }
 
     /** The printer-file dialog and Print setup, local idle, cloud idle and not usable (printing): -Dscreenshots=DIR writes dialog-<state>-<file|setup>-<theme>.png. */
@@ -460,6 +471,7 @@ public class ScreenshotTest {
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888); root.draw(new Canvas(bitmap));
         file.getParentFile().mkdirs();
         try (FileOutputStream stream = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream); }
+        return bitmap;
     }
 
     /** The plate screen's native panel (the page above it is blank here): one model selected, then two with a problem. */
