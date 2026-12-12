@@ -1245,12 +1245,47 @@ public final class MainActivity extends Activity {
         for (String id : settings.getString("recentFeatures", "").split(",")) if (!id.isEmpty()) ids.add(id);
         return ids;
     }
+    private static final class FavoriteMark extends android.graphics.drawable.Drawable {
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path path = new android.graphics.Path();
+        private final int size;
+        FavoriteMark(boolean filled, int color, int size) {
+            this.size = size;
+            paint.setColor(color);
+            paint.setStyle(filled ? android.graphics.Paint.Style.FILL_AND_STROKE : android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(1.8f);
+            paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            for (int i = 0; i < 10; i++) {
+                double angle = i * Math.PI / 5 - Math.PI / 2;
+                double radius = i % 2 == 0 ? 10 : 5;
+                float x = 12 + (float)(radius * Math.cos(angle));
+                float y = 12 + (float)(radius * Math.sin(angle));
+                if (i == 0) path.moveTo(x,y); else path.lineTo(x,y);
+            }
+            path.close();
+        }
+        @Override public int getIntrinsicWidth() { return size; }
+        @Override public int getIntrinsicHeight() { return size; }
+        @Override public void draw(android.graphics.Canvas c) {
+            android.graphics.Rect bounds = getBounds();
+            c.save();
+            c.translate(bounds.left,bounds.top);
+            c.scale(bounds.width()/24f,bounds.height()/24f);
+            c.drawPath(path,paint);
+            c.restore();
+        }
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); invalidateSelf(); }
+        @Override public void setColorFilter(android.graphics.ColorFilter filter) { paint.setColorFilter(filter); invalidateSelf(); }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
     private void featureDialog() { featureDialog(false); }
 
     private void featureDialog(boolean starredOnly) {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(16),dp(12),dp(16),0);
+        body.setBackgroundColor(SURFACE);
         LinearLayout search = row(body);
         search.setGravity(Gravity.CENTER_VERTICAL);
         EditText query = new EditText(this);
@@ -1346,8 +1381,8 @@ public final class MainActivity extends Activity {
                 names.setContentDescription(f.title + ", " + f.where()); A11y.button(names);
                 ImageButton star = (ImageButton)line.getChildAt(1);
                 boolean pinned = pins.contains(f.id);
-                star.setImageResource(pinned ? android.R.drawable.btn_star_big_on : android.R.drawable.btn_star_big_off);
-                star.setImageTintList(ColorStateList.valueOf(pinned ? TEAL : MUTED));
+                star.setImageDrawable(new FavoriteMark(pinned, pinned ? TEAL : MUTED, dp(24)));
+                star.setSelected(pinned);
                 star.setContentDescription((pinned ? "Remove favorite " : "Favorite ") + f.title);
                 star.setOnClickListener(v -> {
                     if (!pins.remove(f.id)) pins.add(f.id);
@@ -1408,7 +1443,7 @@ public final class MainActivity extends Activity {
             default: break;
         }
         selectPage(f.tab);
-        int ticket = navigationTicket;
+        int ticket = ++navigationTicket;
         prepareFeature(f);
         render();
         main.post(() -> {
@@ -1566,9 +1601,22 @@ public final class MainActivity extends Activity {
     @SuppressWarnings("deprecation") @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed() { if (opened[page] != null) closeSection(page); else super.onBackPressed(); }
     private void restoreFront(int tab) {
-        mainScroll.post(() -> {
-            if (page == tab && opened[tab] == null) mainScroll.scrollTo(0, frontScroll[tab]);
+        int ticket = navigationTicket;
+        afterPageLayout(() -> {
+            if (ticket == navigationTicket && page == tab && opened[tab] == null)
+                mainScroll.scrollTo(0, frontScroll[tab]);
         });
+    }
+    private void afterPageLayout(Runnable action) {
+        // Restoring against the old page height would clamp a deep position to zero.
+        mainScroll.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            public boolean onPreDraw() {
+                mainScroll.getViewTreeObserver().removeOnPreDrawListener(this);
+                action.run();
+                return true;
+            }
+        });
+        mainScroll.invalidate();
     }
     // Only direct tab taps resume a section. Search, shortcuts and file handoffs have explicit destinations.
     private final Section[] parked = new Section[TAB_COUNT];
@@ -1587,9 +1635,12 @@ public final class MainActivity extends Activity {
         selectPage(tab);
         if (resume != null) {
             int y = sectionY[tab];
+            // The shared ScrollView still has the outgoing tab’s offset until layout.
+            int overviewY = frontScroll[tab];
             openSection(resume);
+            frontScroll[tab] = overviewY;
             int ticket = navigationTicket;
-            mainScroll.post(() -> {
+            afterPageLayout(() -> {
                 if (ticket == navigationTicket && page == tab && opened[tab] == resume) mainScroll.scrollTo(0, y);
             });
         }

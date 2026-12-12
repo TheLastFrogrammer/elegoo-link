@@ -104,8 +104,13 @@ public class FailureHistoryScreensTest {
         assertEquals(View.GONE,strip.getVisibility());
         Field opened = MainActivity.class.getDeclaredField("opened");
         opened.setAccessible(true);
+        Field offsets = MainActivity.class.getDeclaredField("frontScroll");
+        offsets.setAccessible(true);
+        ((int[])offsets.get(a))[2] = 133;
         call(a,"visitTab",new Class<?>[]{int.class},2);
+        assertEquals(133,((int[])offsets.get(a))[2]);
         assertSame(section.get(a),((Object[])opened.get(a))[2]);
+        assertEquals(View.VISIBLE,strip.getVisibility());
         call(a,"visitTab",new Class<?>[]{int.class},2);
         assertNull(((Object[])opened.get(a))[2]);
         r.service.cloudCheckedAt -= 120000;
