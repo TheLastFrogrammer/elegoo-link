@@ -50,7 +50,7 @@ class Test(unittest.TestCase):
                 self.assertEqual(snapshot['thermal']['frame'],2)
                 s.history=History()
                 self.assertTrue(json.loads(read("/v1/status")[1])["history_enabled"])
-                s.history.append(snapshot)
+                s.history.append(s.fleet.sample('main'),f.snapshot())
                 self.assertEqual(read('/v1/history',False)[0],401)
                 timeline=json.loads(read('/v1/history')[1])
                 self.assertEqual(timeline['samples'][0]['center_c'],25)
@@ -76,13 +76,13 @@ class Test(unittest.TestCase):
 
     def test_offline_printer_and_gaps(self):
         monitor=mock.Mock()
-        monitor.snapshot.return_value=dict(state='live',age_ms=45000,secret='secret',status={'machine_status':{'progress':95}})
+        monitor.snapshot.return_value=Sample('live',45000)
         snap=status(Frames(False),monitor)
         self.assertEqual(snap['printer']['state'],'stale')
         self.assertNotIn('secret',str(snap))
         history=History()
         for _ in range(722):
-            history.append(snap)
+            history.append(checked(monitor))
         self.assertEqual(len(history.read()),720)
         self.assertIsNone(history.read()[0]['progress'])
         monitor.snapshot.side_effect=RuntimeError('error')

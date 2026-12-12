@@ -1,4 +1,71 @@
-# Link Workshop · Raspberry Pi companion
+# Link Workshop Companion 0.3 · Multi-printer preview
+
+Run the monitor on a desktop, home server or Raspberry Pi. The service can show several printers on one authenticated browser dashboard. Link Workshop Preview 0.105.13 continues to see the selected primary printer through Settings → Pi companion. Only that printer is associated with the optional FLIR stream. Monitoring is read-only. The phone still handles commands, uploads and the native printer camera.
+
+## First run on Windows, macOS or Linux
+
+Use Python 3.10 or newer. From a terminal in the extracted folder, run the following. Windows users can replace `python3` with `py -3`.
+
+```sh
+python3 companion.py --demo --no-camera --history
+```
+
+Choose a new 16–256 character printable ASCII password when prompted. Open http://127.0.0.1:8765/dashboard on the host and enter username `workshop` and that password. Expand Temperature history after a few samples. Stop with Ctrl+C. This demo needs no dependencies.
+
+For access from your phone, add `--bind` followed by the host's own Tailscale IPv4 address. Open the dashboard on that address or pair in the Android app using the address and port 8765. Keep the service on the private VPN and restrict access to your devices. HTTP Basic provides no encryption. Do not expose the service directly to the internet. The same password grants read access to all configured printers and the camera.
+
+## Elegoo cloud on stock firmware · experimental
+
+Keep the printer in cloud mode. Create a separate companion session through the Elegoo account page on a desktop with a graphical browser. Use a private OS account and a Python virtual environment. These instructions use the same Python interpreter for installation and launch.
+
+```sh
+python3 -m pip install playwright "paho-mqtt>=2,<3"
+python3 -m playwright install chromium
+python3 elegoo_cloud.py login --session ~/.workshop/elegoo.json
+```
+
+Use `--region china` for a China-region login. Sign in directly on Elegoo's page. The helper implements the account page messages used by Link Workshop, then lists account printers and their serial numbers. It never needs your account password in a config file. Use `python3 elegoo_cloud.py devices --session ~/.workshop/elegoo.json` to list devices again. No live account was used during development. The sign-in page and its message format may change.
+
+**Protect the session.** The JSON contains usable account tokens in plaintext, even though this application sends no printer commands. Use a private, non-synced folder outside the application. On Unix use mode 600. On Windows restrict the folder to your account. For a headless host you can transfer this dedicated session over an encrypted connection, restrict its permissions and remove the staging copy. The destination must be writable for token rotation. Never share a session file with Android, a second service or another printer entry. Stop the service before renewing manually.
+
+Create `fleet.json` in the extracted folder. Replace the example serial with the one printed by the login command.
+
+```json
+{
+  "version": 2,
+  "primary": "bedroom",
+  "printers": [
+    {
+      "id": "bedroom",
+      "name": "Bedroom",
+      "driver": "elegoo-cloud",
+      "options": {"session": "~/.workshop/elegoo.json", "serial": "YOUR_SERIAL"}
+    }
+  ]
+}
+```
+
+```sh
+python3 companion.py --config fleet.json --history --no-camera
+```
+
+Once paired, compare temperatures, progress and layer with the official app while idle and printing. The host requests a distinct MQTT client identity and subscribes only over TLS. If the cloud offers only an insecure broker, rejects that identity or drops the connection, HTTPS report polling remains available. Set `"push": false` in the cloud options to use polling alone. A report older than 45 seconds becomes stale. A successful fetch alone cannot make old reports current. Cloud account rejection requires another sign-in and restart. Cloud data may be sparse and change-only, so check the printer directly before acting. This adapter does not log in to Agora RTM and cannot fix command disconnects.
+
+## Klipper / Moonraker and other adapters
+
+The included `fleet.example.json` combines two printers. Keep only the entries you use. Set `primary` to one of their IDs. Restart to apply changes. Use 1–32 entries. Choose stable lowercase IDs with letters, digits, hyphens or underscores. Options named with an `_env` suffix contain the **name** of an environment variable. Set its value in the host's service environment. Do not put secrets in fleet.json.
+
+| Driver | Required options | Optional options |
+| --- | --- | --- |
+| elegoo-cloud | session, serial | push (defaults to true) |
+| elegoo-lan | host, serial | password_env (defaults to WORKSHOP_LAN_PASSWORD) |
+| moonraker | url (origin only, including port) | api_key_env (omit for a trusted local client) |
+
+For a Moonraker-only installation no third-party Python packages are required. Prefer a trusted HTTPS endpoint when sending API keys. The monitor queries webhooks, print_stats, virtual_sdcard, extruder and heater_bed every five seconds. Layer values depend on the slicer's SET_PRINT_STATS_INFO support. Unsupported metrics stay blank. See [Moonraker queries](https://moonraker.readthedocs.io/en/latest/external_api/printer/) and [Klipper status fields](https://www.klipper3d.org/Status_Reference.html#print_stats).
+
+The active FLIR backend uses Aravis on Linux. Keep `--no-camera` on other systems unless your camera libraries are configured. The one-hour rolling history uses RAM and resets on restart. It does not record images, serials or filenames. The service has no command queue. For extension instructions and the neutral API see [ADAPTERS.md](ADAPTERS.md).
+
+## Original Raspberry Pi and LAN workflows
 
 The Pi can keep a Centauri Carbon 2 LAN Only session open, host one FLIR Ax5 camera, or do both. Android can read the latest measurements and up to an hour of history when you reopen the app. You can try everything with simulated data first.
 
@@ -6,7 +73,7 @@ The Pi can keep a Centauri Carbon 2 LAN Only session open, host one FLIR Ax5 cam
 
 ## Try it locally
 
-Use Python 3.9+ on Raspberry Pi OS or Debian. Open a terminal in the unzipped companion directory or the repository's `tools/companion`. For imaging, keep `flir_snapshot.py` beside `companion.py` or in `../thermal/`.
+Use Python 3.10+ on Raspberry Pi OS or Debian. Open a terminal in the unzipped companion directory or the repository's `tools/companion`. For imaging, keep `flir_snapshot.py` beside `companion.py` or in `../thermal/`.
 
 Run a simulated print with no external packages, printer or camera.
 
@@ -29,7 +96,7 @@ python3 -m unittest -v
 python3 companion.py --demo --history
 ```
 
-Both layouts passed the ten local tests with Paho 1.x and 2.x, including a loopback MQTT broker. Both demo modes and authenticated status and history requests were exercised on Linux. Hardware, phone pairing and startup on a real Pi still need testing.
+The original LAN and camera tests passed with Paho 1.x and 2.x, including a loopback MQTT broker. Both demo modes and authenticated status and history requests were exercised on Linux. Hardware, phone pairing and startup on a real Pi still need testing.
 
 ## Connect the phone
 
@@ -95,7 +162,7 @@ After a successful foreground test, stop the foreground process. From the compan
 
 ```sh
 sudo install -d -m 0755 /opt/link-workshop
-sudo install -m 0644 companion.py printer.py /opt/link-workshop/
+sudo install -m 0644 companion.py printer.py elegoo_cloud.py fleet.py workshop.py adapters.py dashboard.html /opt/link-workshop/
 sudo touch /etc/link-workshop.env
 sudo chmod 0600 /etc/link-workshop.env
 sudoedit /etc/link-workshop.env

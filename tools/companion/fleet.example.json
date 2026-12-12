@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "primary": "bedroom",
+  "printers": [
+    {
+      "id": "bedroom",
+      "name": "Bedroom",
+      "driver": "elegoo-cloud",
+      "options": {
+        "session": "~/.workshop/elegoo.json",
+        "serial": "REPLACE_WITH_SERIAL",
+        "push": true
+      }
+    },
+    {
+      "id": "studio",
+      "name": "Studio",
+      "driver": "moonraker",
+      "options": {
+        "url": "http://192.168.1.90:7125",
+        "api_key_env": "STUDIO_API_KEY"
+      }
+    }
+  ]
+}

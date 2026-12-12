@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workshop · Printers</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1217;--panel:#14212a;--well:#0e1a21;--ink:#f0f6f8;--mute:#a6bac6;--line:#2b404b;--accent:#6be2cc;--warn:#ffbd83}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#edf3f5;--panel:white;--well:#f3f7f9;--ink:#0e232d;--mute:#506573;--line:#d3e0e6;--accent:#006d60;--warn:#963d0b}}
+*{box-sizing:border-box}body{margin:auto;padding:28px clamp(15px,4vw,52px);max-width:1300px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui}
+header,.line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,5vw,38px);letter-spacing:-.04em}h2{font-size:22px;overflow-wrap:anywhere}h3{font-size:18px}
+small,p,footer{color:var(--mute)}small{font-size:14px}b,.live{color:var(--accent)}.warn{color:var(--warn)}
+.brand{letter-spacing:.16em;font-size:12px;font-weight:750;color:var(--accent)}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:18px;margin:22px 0}
+article,section{padding:clamp(15px,3vw,24px);background:var(--panel);border:1px solid var(--line);border-radius:20px}
+article{display:flex;flex-direction:column;gap:13px}
+button{border:1px solid var(--line);border-radius:13px;background:var(--well);font:inherit;min-height:46px;color:var(--accent);padding:8px 16px;font-weight:600;cursor:pointer}
+button:hover{border-color:var(--accent)}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(110px,45%),1fr));gap:7px}
+.metric{background:var(--well);padding:11px;border-radius:12px;overflow-wrap:anywhere}
+strong{display:block;font-size:19px;font-variant-numeric:tabular-nums}
+progress{width:100%;height:10px;accent-color:var(--accent)}.state{font-size:24px;font-weight:650;letter-spacing:-.02em}
+section{margin-bottom:16px}img{display:block;width:min(100%,480px);margin:10px auto;border-radius:10px}footer{font-size:14px}
+svg{width:100%;height:auto;display:block}details{margin-top:auto}summary{cursor:pointer;color:var(--accent);padding:9px 0;font-weight:600}
+</style>
+<header><div><div class="brand">LINK WORKSHOP</div><h1>Printers</h1></div><button id="refresh">Refresh</button></header>
+<p id="health" role="status">Connecting…</p><main></main><div id="camera"></div>
+<footer>Read-only monitoring · Updates every 5 seconds · Times shown on this device</footer>
+<script>
+const $=s=>document.querySelector(s), health=$('#health'), openIds=new Set();
+function add(parent,tag,text,cls){
+ const n=document.createElement(tag); if(text!=null)n.textContent=text;
+ if(cls)n.className=cls; parent.append(n); return n;
+}
+function metric(parent,label,value){
+ if(value==null)return;
+ const slot=add(parent,'div',null,'metric');add(slot,'small',label);add(slot,'strong',value);
+}
+const temp=n=>n==null?null:Number(n).toFixed(1)+' °C';
+const age=n=>n==null?'':n<1000?' · now':' · '+Math.floor(n/1000)+'s ago';
+const title=s=>s[0].toUpperCase()+s.slice(1);
+async function get(path){
+ const r=await fetch(path,{cache:'no-store',signal:AbortSignal.timeout(4500)});
+ if(!r.ok)throw Error();
+ return r.json();
+}
+async function historyPlot(el,id){
+ try{
+  const {samples}=await get('/v2/printers/'+id+'/history');
+  if(!el.isConnected||!el.open)return;
+  const lines=[['nozzle_c','Nozzle','var(--accent)'],['bed_c','Bed','var(--warn)'],['maximum_c','Thermal peak','#9799ee']];
+  const valid=lines.filter(([key])=>samples.some(s=>s[key]!=null));
+  if(samples.length<2||!valid.length){el.lastChild.textContent='Waiting for readings…';return}
+  const all=valid.flatMap(([key])=>samples.map(s=>s[key]).filter(Number.isFinite));
+  const lo=Math.min(0,...all), hi=Math.max(1,...all),first=samples[0].at_ms,last=samples.at(-1).at_ms;
+  const slot=el.lastChild;slot.replaceChildren();
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+  svg.setAttribute('viewBox','0 0 320 110');svg.setAttribute('aria-hidden','true');
+  slot.append(svg);
+  for(const [key,name,color] of valid){
+   let d='',prev=0;
+   for(const s of samples){
+    if(!Number.isFinite(s[key])){prev=0;continue}
+    d+=(prev&&s.at_ms-prev<8000?'L':'M')+((s.at_ms-first)*316/Math.max(1,last-first)+2)+' '+(104-(s[key]-lo)*98/(hi-lo));prev=s.at_ms;
+   }
+   const path=document.createElementNS(ns,'path');svg.append(path);
+   path.setAttribute('d',d);path.setAttribute('fill','none');path.setAttribute('stroke',color);path.setAttribute('stroke-width','2');
+   const vals=samples.map(s=>s[key]).filter(Number.isFinite);
+   add(slot,'div',name+'   '+temp(Math.min(...vals))+' – '+temp(Math.max(...vals))).style.color=color;
+  }
+  const time=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+  add(slot,'small',time(first)+' – '+time(last)+' · Gaps indicate missing samples');
+ }catch{el.lastChild.textContent='History unavailable'}
+}
+function card(parent,p){
+ const n=add(parent,'article'),line=add(n,'div',null,'line');
+ n.dataset.key=p.id;
+ add(line,'h2',p.name);
+ add(line,'small',p.simulated?'Simulated':p.primary?'Primary':'',p.simulated?'warn':'live');
+ add(n,'p',p.driver+' · '+title(p.connection)+age(p.age_ms));
+ const r=p.reading;
+ if(r){
+  const row=add(n,'div',null,'line');
+  add(row,'span',title(r.phase),'state');
+  if(r.progress!=null){
+   add(row,'b',Math.round(r.progress)+'%','state');
+   const bar=add(n,'progress');bar.max=100;bar.value=r.progress;bar.setAttribute('aria-label','Print progress');
+  }
+  const metrics=add(n,'div',null,'metrics');
+  metric(metrics,'Nozzle',temp(r.nozzle_c));metric(metrics,'Bed',temp(r.bed_c));metric(metrics,'Chamber',temp(r.chamber_c));
+  metric(metrics,'Layer',r.layer==null?null:r.layer+(r.layers?' / '+r.layers:''));
+  metric(metrics,'Remaining',r.remaining_s==null?null:Math.ceil(r.remaining_s/60)+' min');
+ }else add(n,'p',({rejected:'Check the printer sign-in and restart the monitor.',stale:'Waiting for fresh readings.',disabled:'Camera only.',connecting:'Waiting for the first report.'})[p.connection]||'Connection lost. Retrying…','warn');
+ if(p.capabilities.history){
+  const det=add(n,'details');add(det,'summary','Temperature history');add(det,'div','Loading…');
+  det.dataset.key=p.id;
+  det.ontoggle=()=>{if(!det.isConnected)return;if(det.open){openIds.add(p.id);historyPlot(det,p.id)}else openIds.delete(p.id)};
+  det.open=openIds.has(p.id);
+ }
+}
+let timer,running=false;
+async function load(){
+ if(running)return;
+ running=true;clearTimeout(timer);
+ try{
+  const f=await get('/v2/printers');
+  const focus=document.activeElement.parentElement?.dataset.key;
+  const main=$('main');
+  for(const det of main.querySelectorAll('details[open]'))openIds.add(det.dataset.key);
+  const prior=new Map([...main.querySelectorAll('details[open]')].map(det=>[det.dataset.key,det.lastChild]));
+  main.replaceChildren();
+  for(const p of f.printers)card(main,p);
+  for(const det of main.querySelectorAll('details[open]')){
+   const old=prior.get(det.dataset.key);if(old)det.lastChild.replaceWith(old);
+  }
+  if(focus)document.querySelector('details[data-key="'+focus+'"] summary')?.focus({preventScroll:true});
+  health.className='';health.textContent=f.printers.filter(p=>p.connection==='live').length+' live · Checked '+new Date().toLocaleTimeString();
+  const camera=$('#camera'),t=f.thermal;
+  if(t.state==='disabled')camera.replaceChildren();
+  else{
+   const box=camera.firstChild||add(camera,'section');
+   const heading=box.firstChild||add(box,'h3');
+   heading.textContent=(f.printers[0].simulated?'Simulated camera':'Thermal camera')+' · '+title(t.state);
+   const label=box.children[1]||add(box,'p');
+   label.textContent=t.state==='live'?'Center '+temp(t.center_c)+' · Peak '+temp(t.maximum_c):'No fresh image';
+   if(t.state==='live'&&!box.querySelector('img')){
+    const img=add(box,'img');img.alt='Thermal stream';img.onerror=()=>img.remove();img.src='/stream.mjpg';
+   }else if(t.state!=='live')box.querySelector('img')?.remove();
+  }
+ }catch{
+  $('main').replaceChildren();$('#camera').replaceChildren();health.className='warn';health.textContent='Host unavailable. Retrying…';
+ }finally{running=false;timer=setTimeout(load,5000)}
+}
+$('#refresh').onclick=load;load();
+</script></html>

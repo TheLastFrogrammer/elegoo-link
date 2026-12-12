@@ -1,6 +1,8 @@
 """Link Workshop companion. Read-only printer monitoring and optional FLIR preview."""
 import argparse, base64, getpass, hmac, io, json, os, threading, time
-from collections import deque
+from fleet import Fleet, Demo, History
+from workshop import checked, Sample
+from adapters import legacy, Local
 from functools import lru_cache
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -122,73 +124,9 @@ def capture(frames, stop):
             stop.wait(delay)
             delay = min(delay*2,60)
 
-class DemoPrinter:
-    """Use the Android test fixture on a simulated run, even without imaging libraries."""
-    def __init__(self):
-        self.start_time = time.monotonic()
-
-    def snapshot(self):
-        elapsed = max(0, int(time.monotonic()-self.start_time))
-        layer = 87 + (elapsed//10) % 125
-        status = {
-            'machine_status': {'status': 2, 'sub_status': 2075, 'progress': round(100*layer/212)},
-            'print_status': {'filename': 'Simulated_Benchy.gcode', 'current_layer': layer,
-                             'total_layer': 212, 'remaining_time_sec': (212-layer)*10 - elapsed%10},
-            'extruder': {'temperature': 219.6, 'target': 220},
-            'heater_bed': {'temperature': 59.8, 'target': 60},
-            'ztemperature_sensor': {'temperature': 31.0}
-        }
-        return dict(state='live', age_ms=0, status=status)
-
-
 def status(frames, printer):
-    device = dict(state='disabled', age_ms=None, status={})
-    if printer is not None:
-        try:
-            info = printer.snapshot()
-            # Return only public state, never monitor internals such as host or credentials.
-            device = {k: info[k] for k in ('state', 'age_ms', 'status')}
-            if not isinstance(device['status'], dict) or device['state'] not in (
-                    'disabled','connecting','live','stale','disconnected','rejected'):
-                raise ValueError('Invalid printer snapshot')
-            age = device['age_ms']
-            if device['state'] == 'live' and (age is None or age >= 45000):
-                device['state'] = 'stale'
-            json.dumps(device, allow_nan=False)
-        except Exception:
-            device = dict(state='disconnected', age_ms=None, status={})
-    return dict(version=1, simulated=frames.demo, thermal=frames.snapshot(), printer=device)
-
-
-class History:
-    """Optional, in-memory, identifier-free telemetry, max one hour at five-second intervals."""
-    def __init__(self):
-        self.samples = deque(maxlen=720)
-        self.lock = threading.Lock()
-
-    def append(self, snapshot):
-        printer, thermal = snapshot['printer'], snapshot['thermal']
-        data = printer['status'] if printer['state']=='live' else {}
-        def number(group, key):
-            section = data.get(group)
-            value = section.get(key) if isinstance(section,dict) else None
-            return value if type(value) in (int,float) else None
-        row = dict(at_ms=time.time_ns()//1_000_000,
-                   printer_age_ms=printer['age_ms'], thermal_age_ms=thermal['age_ms'],
-                   progress=number('machine_status','progress'), layer=number('print_status','current_layer'),
-                   nozzle_c=number('extruder','temperature'), bed_c=number('heater_bed','temperature'),
-                   maximum_c=thermal['maximum_c'], center_c=thermal['center_c'])
-        with self.lock:
-            self.samples.append(row)
-
-    def run(self, frames, printer, stop):
-        while not stop.is_set():
-            self.append(status(frames, printer))
-            stop.wait(5)
-
-    def read(self):
-        with self.lock:
-            return list(self.samples)
+    sample = checked(printer) if printer is not None else Sample('disabled')
+    return dict(version=1, simulated=frames.demo, thermal=frames.snapshot(), printer=legacy(sample))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -197,6 +135,8 @@ class Handler(BaseHTTPRequestHandler):
     def send_bytes(self, body, mime, frame=None):
         self.send_response(200)
         self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'")
         if frame is not None:
             self.send_header('X-Frame', str(frame))
         self.send_header('Content-Type',mime)
@@ -215,6 +155,28 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         route = self.path
+        fleet = self.server.fleet
+        if route == '/dashboard':
+            self.send_bytes(Path(__file__).with_name('dashboard.html').read_bytes(), 'text/html; charset=utf-8')
+            return
+        if route == '/v2/printers':
+            payload = dict(version=2, printers=[fleet.describe(k,self.server.frames) for k in fleet.entries],
+                           thermal=self.server.frames.snapshot())
+            self.send_bytes(json.dumps(payload,allow_nan=False).encode(),'application/json')
+            return
+        if route.startswith('/v2/printers/'):
+            parts = route.split('/')
+            key = parts[3]
+            if key in fleet.entries and len(parts)==4:
+                payload = dict(version=2,printer=fleet.describe(key,self.server.frames))
+            elif len(parts)==5 and parts[4]=='history' and key in fleet.histories:
+                payload = dict(version=2,id=key,simulated=self.server.frames.demo,
+                               interval_s=5,samples=fleet.histories[key].read())
+            else:
+                self.send_error(404)
+                return
+            self.send_bytes(json.dumps(payload,allow_nan=False).encode(),'application/json')
+            return
         if route == '/v1/history' and self.server.history is not None:
             timeline = dict(version=1, simulated=self.server.frames.demo,
                             interval_s=5, samples=self.server.history.read())
@@ -241,6 +203,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_bytes(json.dumps(meta).encode(), 'application/json', meta['frame'])
         self.send_response(200)
         self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'")
         self.send_header('X-Frame',str(meta['frame']))
         self.send_header('Content-Type','multipart/x-mixed-replace; boundary=frame')
         self.end_headers()
@@ -252,19 +216,25 @@ class Handler(BaseHTTPRequestHandler):
         except (ConnectionError,TimeoutError):
             pass
 
-def server(host, port, password, frames, printer=None, history=None):
+def server(host, port, password, frames, printer=None, history=None, fleet=None):
     addr = IPv4Address(host)
     if not (addr.is_loopback or addr.is_private or str(addr).startswith('100.') and 64 <= addr.packed[1] <= 127) or addr.is_unspecified or addr.is_multicast:
         raise ValueError('Use a specific private or VPN IPv4 address')
     if not password.isascii() or not password.isprintable() or not 16 <= len(password) <= 256:
         raise ValueError('Use a unique printable ASCII password of 16 to 256 characters')
-    if frames.demo and printer is not None:
+    if frames.demo and (printer is not None or fleet is not None):
         raise ValueError("Do not mix simulation and real printer telemetry")
     httpd = ThreadingHTTPServer((host,port),Handler)
     httpd.auth = b'Basic '+base64.b64encode(('workshop:'+password).encode())
-    httpd.history = history
+    if fleet is None:
+        name = 'demo' if frames.demo else 'elegoo-lan' if printer else 'camera'
+        fleet = Fleet({'main':('Workshop',name,Demo() if frames.demo else printer)},'main')
+        if history is not None:
+            fleet.histories['main'] = history
+    httpd.fleet = fleet
     httpd.frames = frames
-    httpd.printer = DemoPrinter() if frames.demo else printer
+    httpd.history = fleet.histories.get(fleet.primary)
+    httpd.printer = fleet.entries[fleet.primary][2]
     return httpd
 
 def main(argv=None):
@@ -273,6 +243,7 @@ def main(argv=None):
     p.add_argument('--port', type=int, default=8765)
     mode = p.add_mutually_exclusive_group()
     mode.add_argument('--demo', action='store_true', help='Simulated printer and camera, no device connections')
+    mode.add_argument('--config', help='Version 2 printer fleet JSON')
     mode.add_argument('--printer', metavar='HOST', help='Optional LAN printer address')
     p.add_argument('--serial', help='Serial number of the LAN printer')
     p.add_argument('--no-camera', action='store_true', help='Run without a camera or imaging libraries')
@@ -282,25 +253,26 @@ def main(argv=None):
         p.error('Provide --printer and --serial together')
     frames = Frames(args.demo, enabled=not args.no_camera)
     monitor = None
-    if args.printer:
-        lan_password = os.getenv('WORKSHOP_LAN_PASSWORD')
-        if not lan_password:
-            p.error('Set WORKSHOP_LAN_PASSWORD for the printer')
-        from printer import PrinterMonitor
-        monitor = PrinterMonitor(args.printer, args.serial, lan_password)
+    fleet = None
+    try:
+        if args.config:
+            fleet = Fleet.load(args.config,args.history)
+        elif args.printer:
+            monitor = Local(dict(host=args.printer,serial=args.serial))
+    except (KeyError,TypeError,ValueError,OSError,AttributeError) as exc:
+        p.error("Check printer configuration, environment and session permissions (" + type(exc).__name__ + ")")
     stop = threading.Event()
     password = os.getenv('WORKSHOP_PREVIEW_PASSWORD') or getpass.getpass('Companion preview password: ')
     history = History() if args.history else None
-    with server(args.bind, args.port, password, frames, monitor, history) as httpd:
+    with server(args.bind, args.port, password, frames, monitor, history, fleet) as httpd:
         sampler = None
         thread = threading.Thread(target=capture, args=(frames,stop), daemon=True)
         try:
-            if monitor is not None:
-                monitor.start()
+            httpd.fleet.start()
             if frames.enabled:
                 thread.start()
             if history is not None:
-                sampler = threading.Thread(target=history.run, args=(frames, httpd.printer, stop), daemon=True)
+                sampler = threading.Thread(target=httpd.fleet.run, args=(frames, stop), daemon=True)
                 sampler.start()
             print('Serving', *httpd.server_address, 'simulated' if args.demo else 'live mode',
                   'camera enabled' if frames.enabled else 'camera disabled', flush=True)
@@ -311,8 +283,7 @@ def main(argv=None):
             stop.set()
             if sampler is not None and sampler.is_alive():
                 sampler.join(timeout=1)
-            if monitor is not None:
-                monitor.stop()
+            httpd.fleet.stop()
             if thread.is_alive():
                 thread.join(timeout=6)
 
