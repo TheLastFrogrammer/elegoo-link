@@ -105,6 +105,13 @@ public final class SliceActivity extends Activity {
     private int ink, muted, teal, background, surface, buttonColor, error;
     private LinearLayout content, actionBar;
     private ScrollView scroll;
+    private SectionJumps jumps;
+    private final ExecutorService pictures = Executors.newSingleThreadExecutor();
+    private volatile int modelGeneration;
+    private final android.util.LruCache<String, android.graphics.Bitmap> modelImages =
+            new android.util.LruCache<String, android.graphics.Bitmap>(4*1024*1024) {
+                @Override protected int sizeOf(String key, android.graphics.Bitmap value) { return value.getByteCount(); }
+            };
     private TextView modelsLabel, status, resultText;
     private Spinner printerSpinner, processSpinner, supportSpinner, brimSpinner, smoothCorner, smoothWait;
     private Switch smoothSwitch, smoothCompare;
@@ -455,10 +462,13 @@ public final class SliceActivity extends Activity {
         if (current == this) current = null;
         if (isFinishing() && !isChangingConfigurations()) cancelRequested.set(true);
         if (bound) unbindService(connection);
+        modelGeneration++; pictures.shutdownNow();
         super.onDestroy();
     }
 
     private void build() {
+        jumps = new SectionJumps(this,scroll,dark);
+        ((LinearLayout)scroll.getParent()).addView(jumps,0,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout modelCard = card("1 · Models");
         modelsLabel = label(modelCard, "STL, 3MF, OBJ, STEP or Draco files, or a ZIP of them. All models share one layout.", 14, muted, false);
         chooseModels = button(modelCard, "Choose model files", () -> {
@@ -599,6 +609,10 @@ public final class SliceActivity extends Activity {
         }, false);
         useInFiles.setContentDescription("Send to the Files tab");
         resultCard.addView(preview, new LinearLayout.LayoutParams(-1, dp(160)));
+        jumps.add("Models",modelCard,null);
+        jumps.add("Filament",filamentCard,null);
+        jumps.add("Settings",settingsCard,null);
+        jumps.add("Result",resultCard,null);
 
         updateButtons();
     }
@@ -1421,6 +1435,7 @@ public final class SliceActivity extends Activity {
         }
     }
     private void showModels() {
+        modelGeneration++;
         modelAssign.removeAllViews(); modelRows.removeAllViews(); modelsLabel.setVisibility(View.VISIBLE);
         while (modelSlots.size() > models.size()) modelSlots.remove(modelSlots.size() - 1);
         // New models: 3MF files keep their own assignment; others take the next slot in turn.
@@ -1434,11 +1449,12 @@ public final class SliceActivity extends Activity {
                 int slot = Math.min(modelSlots.get(i), slots.size());
                 detail += " · " + (is3mf(model) && slot == 0 ? "its own colours and parts" : "Filament " + Math.max(slot, 1) + slotSummary(Math.max(slot, 1)));
             }
-            modelRow(model.getName(), detail, () -> modelDialog(index));
+            modelRow(model, detail, () -> modelDialog(index));
         }
     }
     /** One model's row: its name, size and filament, tappable. */
-    private void modelRow(String name, String detail, Runnable action) {
+    private void modelRow(File model, String detail, Runnable action) {
+        String name = model.getName();
         LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.VERTICAL); row.setMinimumHeight(dp(56)); row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(6), 0, dp(6));
         TextView title = new TextView(this); title.setText(name); title.setTextColor(ink); title.setTextSize(15); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
@@ -1446,7 +1462,35 @@ public final class SliceActivity extends Activity {
         LinearLayout text = new LinearLayout(this); text.setOrientation(LinearLayout.VERTICAL); text.addView(title); text.addView(line);
         TextView chevron = new TextView(this); chevron.setText("›"); chevron.setTextColor(muted); chevron.setTextSize(22); chevron.setPadding(dp(12), 0, 0, 0);
         chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.setOrientation(LinearLayout.HORIZONTAL); row.addView(text, new LinearLayout.LayoutParams(0, -2, 1)); row.addView(chevron);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        String ext = ModelSites.extension(name);
+        if ((ext.equals("stl") || ext.equals("3mf")) && modelRows.getChildCount() < 23) {
+            ImageView thumb = new ImageView(this);
+            thumb.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            GradientDrawable shape = new GradientDrawable(); shape.setCornerRadius(dp(10)); shape.setColor(buttonColor);
+            thumb.setBackground(shape); thumb.setPadding(dp(3),dp(3),dp(3),dp(3));
+            thumb.setImageResource(R.drawable.ic_nav_files);
+            thumb.setImageTintList(ColorStateList.valueOf(teal));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(54),dp(54));
+            lp.rightMargin = dp(10); row.addView(thumb,lp);
+            int request = modelGeneration;
+            pictures.execute(() -> {
+                if (request != modelGeneration) return;
+                String key = model.getPath()+":"+model.length()+":"+model.lastModified();
+                android.graphics.Bitmap cached = modelImages.get(key);
+                if (cached == null) {
+                    cached = ProjectThumb.read(model,ext);
+                    if (cached == null) return;
+                    modelImages.put(key,cached);
+                }
+                android.graphics.Bitmap image = cached;
+                main.post(() -> {
+                    if (request != modelGeneration || isDestroyed()) return;
+                    thumb.setImageTintList(null); thumb.setImageBitmap(image);
+                });
+            });
+        }
+        row.addView(text, new LinearLayout.LayoutParams(0, -2, 1)); row.addView(chevron);
         row.setOnClickListener(v -> action.run()); A11y.button(row); row.setContentDescription(name + ", " + detail + ". Change");
         if (modelRows.getChildCount() > 0) { View hairline = new View(this); hairline.setBackgroundColor(dark ? 0xff2a3a40 : 0xffdbe6e6); modelRows.addView(hairline, new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)))); }
         modelRows.addView(row, new LinearLayout.LayoutParams(-1, -2));
@@ -1958,6 +2002,7 @@ public final class SliceActivity extends Activity {
 
     private void updateButtons() {
         if (slice == null) return;
+        if (jumps != null) jumps.track();
         boolean presetsReady = selected(printerSpinner) != null && selected(processSpinner) != null;
         for (Slot slot : slots) presetsReady &= selected(slot.preset) != null;
         slice.setEnabled(!busy && (!models.isEmpty() || calibration != null) && presetsReady);
@@ -1968,7 +2013,10 @@ public final class SliceActivity extends Activity {
         String reason = null; hintAction = null;
         Slot unset = null; for (Slot slot : slots) if (unset == null && selected(slot.preset) == null) unset = slot;
         if (busy) reason = null;   // the status line says what is going on
-        else if (models.isEmpty() && calibration == null) reason = "Choose model files to slice, or a calibration print from More….";
+        else if (models.isEmpty() && calibration == null) {
+            reason = "Tap to choose models, or use More… for calibration.";
+            hintAction = () -> chooseModels.performClick();
+        }
         else if (presetProblem != null) { reason = presetProblem + " Tap here to try again."; hintAction = () -> loadCompatible(selected(printerSpinner)); }
         else if (selected(printerSpinner) == null) reason = "Choose a printer profile to slice.";
         else if (!loaded) { reason = "The print profiles are not loaded yet. Tap here to load them."; hintAction = () -> loadCompatible(selected(printerSpinner)); }
@@ -1979,7 +2027,7 @@ public final class SliceActivity extends Activity {
             hintAction = () -> { open.details.setVisibility(View.VISIBLE); scroll.post(() -> scroll.smoothScrollTo(0, Math.max(0, top(open.row) - dp(24)))); open.preset.performClick(); };
         }
         sliceHint.setText(reason == null ? "" : reason); sliceHint.setVisibility(reason == null ? View.GONE : View.VISIBLE);
-        sliceHint.setTextColor(hintAction != null || presetProblem != null ? error : muted);
+        sliceHint.setTextColor(presetProblem != null ? error : hintAction != null ? teal : muted);
         sliceHint.setClickable(hintAction != null); if (hintAction != null) A11y.button(sliceHint);
         restoreLast.setVisibility(!busy && models.isEmpty() && calibration == null && hasSavedSelection ? View.VISIBLE : View.GONE);
         keepAwake(SliceActivity.slicing);

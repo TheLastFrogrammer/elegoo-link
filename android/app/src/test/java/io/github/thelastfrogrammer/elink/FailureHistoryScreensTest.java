@@ -88,6 +88,62 @@ public class FailureHistoryScreensTest {
         call(activity, "selectPage", new Class<?>[] {int.class}, index);
     }
 
+    @Test public void orderKeepsOriginalFilesAndUnknownValuesLast() throws Exception {
+        JSONObject one = new JSONObject("{filename:'z.gcode',size:12,layer:100,print_time:300}");
+        JSONObject two = new JSONObject("{filename:'A.gcode',size:8192,layer:2,print_time:120}");
+        JSONObject none = new JSONObject("{filename:'B.gcode'}");
+        JSONArray page = new JSONArray().put(one).put(none).put(two);
+        assertSame(two,MainActivity.filePageOrder(page,1).get(0));
+        assertSame(one,MainActivity.filePageOrder(page,2).get(0));
+        assertSame(two,MainActivity.filePageOrder(page,3).get(0));
+        assertSame(one,MainActivity.filePageOrder(page,4).get(0));
+        assertSame(two,MainActivity.filePageOrder(page,5).get(0));
+        for (int order=3;order<=5;order++) assertSame(none,MainActivity.filePageOrder(page,order).get(2));
+        assertSame(one,page.get(0));
+        assertSame(none,page.get(1));
+        assertSame(two,page.get(2));
+    }
+
+    @Test public void sortAndSearchOpenTheSelectedFile() throws Exception {
+        Rig r = rig("light",1);
+        r.service.filePage.getJSONArray("file_list").put(new JSONObject("{filename:'AAA.gcode',size:9876543,layer:333}"));
+        tab(r.activity,2); render(r.activity);
+        item(r.activity,"fileSort").performClick();
+        AlertDialog sort = ShadowAlertDialog.getLatestAlertDialog();
+        sort.getListView().performItemClick(null,3,3);
+        render(r.activity);
+        JobFilter search = filter(r.activity,"fileFilter");
+        search.query.setText("333 layers");
+        ViewGroup list = (ViewGroup)item(r.activity,"fileRows");
+        ViewGroup entry = (ViewGroup)list.getChildAt(0);
+        assertTrue(hasText(entry,"AAA.gcode"));
+        assertEquals(View.VISIBLE,entry.getVisibility());
+        assertEquals(View.GONE,list.getChildAt(1).getVisibility());
+        entry.getChildAt(entry.getChildCount()-1).performClick();
+        AlertDialog detail = ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(hasText(detail.getWindow().getDecorView(),"AAA.gcode"));
+        detail.dismiss(); r.activity.finish();
+    }
+
+    @Test public void trayChangesAndDryingRefreshWeights() throws Exception {
+        Rig r = rig("dark",1);
+        JSONObject canvas = new JSONObject("{canvas_list:[{canvas_id:0,connected:1,tray_list:[{tray_id:1,filament_type:'PLA',filament_color:'FF0000'}]}]}");
+        r.service.canvas = canvas;
+        SpoolStore store = SpoolStore.at(new File(r.activity.getFilesDir(),"spools.json"));
+        SpoolStore.Spool spool = store.put(TrayPlan.trays(canvas).get(0),1000,75,System.currentTimeMillis());
+        render(r.activity);
+        assertTrue(hasText(item(r.activity,"trayStrip"),"75 g"));
+        store.setLeft(spool.id,470,System.currentTimeMillis()); render(r.activity);
+        assertTrue(hasText(item(r.activity,"trayStrip"),"470 g"));
+        store.setDried(spool.id,System.currentTimeMillis(),System.currentTimeMillis()); render(r.activity);
+        assertTrue(hasText(item(r.activity,"spoolList"),"dried today"));
+        canvas.getJSONArray("canvas_list").getJSONObject(0).getJSONArray("tray_list").getJSONObject(0).put("filament_type","ABS");
+        render(r.activity);
+        assertFalse(hasText(item(r.activity,"trayStrip"),"470 g"));
+        assertTrue(hasText(item(r.activity,"trayStrip"),"Check"));
+        r.activity.finish();
+    }
+
     @Test public void printShortcutReturnsToControlsAndBottomTabsResumeSection() throws Exception {
         Rig r = rig("dark", 2);
         MainActivity a = r.activity;

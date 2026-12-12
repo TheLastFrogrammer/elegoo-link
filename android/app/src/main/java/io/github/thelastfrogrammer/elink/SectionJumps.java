@@ -1,0 +1,90 @@
+package io.github.thelastfrogrammer.elink;
+
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.view.View;
+import android.view.ViewTreeObserver;
+import android.widget.*;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Anchors for a single long form. The destinations are direct children of its scrolling content. */
+final class SectionJumps extends HorizontalScrollView {
+    private final ScrollView page;
+    private final LinearLayout strip;
+    private final List<View> targets = new ArrayList<>();
+    private final int accent, normal, selectedText;
+    private int selected = -1;
+    SectionJumps(Context context, ScrollView page, boolean dark) {
+        super(context);
+        this.page = page;
+        accent = dark ? 0xff5fd4c4 : 0xff00796b;
+        normal = dark ? 0xffe6eef1 : 0xff17252c;
+        selectedText = dark ? 0xff00201c : Color.WHITE;
+        setBackgroundColor(dark ? 0xff182227 : Color.WHITE);
+        setHorizontalScrollBarEnabled(false);
+        setHorizontalFadingEdgeEnabled(true);
+        setFadingEdgeLength(dp(12));
+        strip = new LinearLayout(context);
+        strip.setPadding(dp(10),dp(4),dp(10),dp(4));
+        addView(strip);
+        page.setOnScrollChangeListener((v,x,y,oldX,oldY) -> track());
+        page.getChildAt(0).addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> track());
+    }
+    private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    void add(String title, View target, Runnable reveal) {
+        int index = targets.size();
+        targets.add(target);
+        Button b = new Button(getContext());
+        b.setText(title); b.setTextSize(14); b.setAllCaps(false); b.setSingleLine();
+        b.setMinWidth(dp(48)); b.setMinimumWidth(dp(48)); b.setMinHeight(dp(48)); b.setMinimumHeight(dp(48));
+        b.setStateListAnimator(null); b.setPadding(dp(12),0,dp(12),0);
+        b.setOnClickListener(v -> {
+            if (reveal != null) reveal.run();
+            page.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                public boolean onPreDraw() {
+                    page.getViewTreeObserver().removeOnPreDrawListener(this);
+                    if (target.isShown()) {
+                        page.scrollTo(0,index == 0 ? 0 : Math.max(0,target.getTop()-dp(8)));
+                        select(index);
+                    }
+                    return true;
+                }
+            });
+            page.invalidate();
+        });
+        strip.addView(b,new LinearLayout.LayoutParams(-2,-2));
+        style(index,index == 0);
+        if (index == 0) selected = index;
+        b.setVisibility(target.getVisibility());
+    }
+    private void style(int i, boolean on) {
+        Button b = (Button)strip.getChildAt(i);
+        b.setTextColor(on ? selectedText : normal);
+        b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        GradientDrawable shape = new GradientDrawable();
+        shape.setCornerRadius(dp(15)); shape.setColor(on ? accent : Color.TRANSPARENT);
+        b.setBackground(shape); A11y.tab(b,on);
+    }
+    private void select(int i) {
+        if (selected == i) return;
+        if (selected >= 0) style(selected,false);
+        selected = i;
+        style(i,true);
+        View b = strip.getChildAt(i);
+        post(() -> { if (selected == i) smoothScrollTo(b.getLeft() - (getWidth()-b.getWidth())/2,0); });
+    }
+    void track() {
+        int current = -1;
+        for (int i=0;i<targets.size();i++) {
+            View target = targets.get(i);
+            strip.getChildAt(i).setVisibility(target.getVisibility());
+            if (target.getVisibility() != VISIBLE) continue;
+            if (current < 0 || target.getTop() <= page.getScrollY()+dp(16)) current = i;
+            if (page.getHeight()>0 && page.getScrollY()>0 && !page.canScrollVertically(1)) current = i;
+        }
+        if (current >= 0) select(current);
+    }
+}

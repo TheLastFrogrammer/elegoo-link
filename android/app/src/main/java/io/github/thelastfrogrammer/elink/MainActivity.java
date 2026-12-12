@@ -562,6 +562,8 @@ public final class MainActivity extends Activity {
         trayStrip = new LinearLayout(this); trayStrip.setOrientation(LinearLayout.VERTICAL); canvas.addView(trayStrip);
         trayList = new LinearLayout(this); trayList.setOrientation(LinearLayout.VERTICAL); canvas.addView(trayList); trayList.setVisibility(View.GONE);
         trays = label(canvas, "Connect to see the trays, materials, colours and the active tray.", 14, MUTED, false);
+        spoolSummary = label(canvas,"",13,MUTED,false);
+        spoolSummary.setVisibility(View.GONE);
         refill = button(canvas, "Automatic refill", this::confirmRefill);
         // Printer: what can be done now and Emergency stop on its front page, then one section per kind of control.
         currentSection = fronts[PRINTER];
@@ -610,7 +612,7 @@ public final class MainActivity extends Activity {
         // The CANVAS trays live with the filament controls; the Print tab keeps a one-line summary that leads here.
         ((ViewGroup) canvasCard.getParent()).removeView(canvasCard);
         LinearLayout.LayoutParams canvasLayout = new LinearLayout.LayoutParams(-1, -2); canvasLayout.topMargin = dp(12); currentSection.addView(canvasCard, canvasLayout);
-        LinearLayout filament = card(null);
+        LinearLayout filament = card("Feed controls");
         filamentHint = label(filament, "", 13, MUTED, false);
         LinearLayout filamentGroup = new LinearLayout(this); filamentGroup.setOrientation(LinearLayout.VERTICAL); filament.addView(filamentGroup); filamentButtons = filamentGroup;
         LinearLayout filamentRow = row(filamentGroup);
@@ -1964,6 +1966,40 @@ public final class MainActivity extends Activity {
             });
         });
     }
+    private Button fileSort;
+    private int fileOrder;
+    private static final String[] FILE_ORDERS = {"Printer order","Name A–Z","Name Z–A","Largest first","Most layers","Shortest print"};
+    private void chooseFileOrder() {
+        new AlertDialog.Builder(this).setTitle("Sort this page")
+            .setSingleChoiceItems(FILE_ORDERS,fileOrder,(d,which) -> {
+                d.dismiss();
+                if (fileOrder == which) return;
+                fileOrder = which;
+                settings.edit().putInt("printerFileOrder",which).apply();
+                renderedFiles = null;
+                render();
+            }).setNegativeButton("Cancel",null).show();
+    }
+    /** Keep the original response in printer order for paging, reprints and setup. Unknown sizes sort last. */
+    static List<JSONObject> filePageOrder(JSONArray rows, int order) {
+        List<JSONObject> result = new ArrayList<>();
+        for (int i=0;rows!=null && i<Math.min(50,rows.length());i++) {
+            JSONObject file = rows.optJSONObject(i);
+            if (file != null) result.add(file);
+        }
+        Comparator<JSONObject> byName = (a,b) -> a.optString("filename").compareToIgnoreCase(b.optString("filename"));
+        if (order == 1 || order == 2) result.sort(order == 1 ? byName : byName.reversed());
+        if (order == 3 || order == 4) {
+            String field = order == 3 ? "size" : "layer";
+            result.sort((a,b) -> Long.compare(b.optLong(field,-1),a.optLong(field,-1)));
+        }
+        if (order == 5) result.sort(Comparator.comparingLong(file -> {
+            long seconds = file.optLong("print_time",-1);
+            return seconds > 0 ? seconds : Long.MAX_VALUE;
+        }));
+        return result;
+    }
+
     private void buildFileBrowser() {
         LinearLayout browser = card(null);
         // Storage picker and Refresh each take a full row, so long storage names and large font sizes never squeeze them.
@@ -1972,7 +2008,15 @@ public final class MainActivity extends Activity {
             public void onNothingSelected(AdapterView<?> parent) { }
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) { if (printer != null && printer.canQuery() && !printer.busy(Cc2Codec.FILES)) printer.browse(position == 0 ? "local" : "u-disk", 0); }
         });
-        listFiles = button(browser, "Refresh", () -> { if (printer != null) printer.browse(storagePicker.getSelectedItemPosition() == 0 ? "local" : "u-disk", 0); });
+        LinearLayout browserTools = row(browser);
+        listFiles = rowButton(browserTools, "Refresh", () -> {
+            if (printer == null) return;
+            String storage = storagePicker.getSelectedItemPosition() == 0 ? "local" : "u-disk";
+            printer.browse(storage,storage.equals(printer.storage) ? printer.fileOffset : 0);
+        },false);
+        fileOrder = settings.getInt("printerFileOrder",0);
+        if (fileOrder < 0 || fileOrder >= FILE_ORDERS.length) fileOrder = 0;
+        fileSort = rowButton(browserTools,"Sort",this::chooseFileOrder,false);
         fileInfo = label(browser, "Connect, then refresh to see the printer's files.", 14, MUTED, false);
         filesFix = rowButton(row(browser), "", this::fixControl, true); ((View) filesFix.getParent()).setVisibility(View.GONE);
         fileFilter = filter(browser, "Find files on this page", "on this page");
@@ -3393,14 +3437,29 @@ public final class MainActivity extends Activity {
         filesFix.setText(block == ControlState.Block.CLOUD_AGREEMENT ? "Turn on cloud control…" : "Open Settings"); ((View) filesFix.getParent()).setVisibility(filesFix1 ? View.VISIBLE : View.GONE);
         fileHelp.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
         listFiles.setVisibility(query || filesWhy == null ? View.VISIBLE : View.GONE);
+        fileSort.setVisibility(count > 1 ? View.VISIBLE : View.GONE);
         if (files != renderedFiles) {
+            fileSort.setText(fileOrder == 0 ? "Sort page ▾" : FILE_ORDERS[fileOrder] + " ▾");
+            fileSort.setContentDescription("Sort this page. " + FILE_ORDERS[fileOrder]);
             renderedFiles = files; fileRows.removeAllViews(); fileFilter.reset();
-            if (rows != null) for (int i = 0; i < Math.min(rows.length(), 50); i++) {
-                JSONObject row = rows.optJSONObject(i); if (row == null) continue; String storage = printer.storage;
+            for (JSONObject row : filePageOrder(rows,fileOrder)) {
+                String storage = printer.storage;
                 LinearLayout entry = new LinearLayout(this); entry.setOrientation(LinearLayout.VERTICAL); fileRows.addView(entry);
                 String filename = StatusPresentation.clean(row.optString("filename", "Unnamed entry"));
-                listRow(entry, filename, FeatureData.size(row.optLong("size", -1)) + (row.has("layer") ? " · " + row.optInt("layer") + " layers" : ""), i > 0, () -> fileActions(row, storage));
-                fileFilter.add(entry, filename);
+                int layers = row.optInt("layer",-1);
+                String info = FeatureData.size(row.optLong("size",-1)) + (layers > 0 ? " · " + layers + " layers" : "");
+                long seconds = row.optLong("print_time",-1);
+                if (seconds > 0) info += " · " + (seconds < 60 ? "<1m" : StatusPresentation.span(seconds)) + " est.";
+                TextView subtitle = listRow(entry,filename,info,fileRows.getChildCount()>1,() -> {
+                    if (printer == null || printer.filePage != files || !storage.equals(printer.storage)) {
+                        message("The file list changed. Choose the file again."); return;
+                    }
+                    fileActions(row, storage);
+                });
+                TextView filenameView = (TextView)((LinearLayout)subtitle.getParent()).getChildAt(0);
+                filenameView.setSingleLine(false); filenameView.setMaxLines(2);
+                filenameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                fileFilter.add(entry,filename + " " + info);
             }
             fileFilter.apply();
             // A list received while the tab was drawn empty has shown no rows on a phone: ask for a fresh layout, and record
@@ -3879,6 +3938,22 @@ public final class MainActivity extends Activity {
     /** One row per reported tray: colour swatch, material and the active-tray marker. Rebuilt only when the trays change. */
     // ------------------------------------------------------------------ Spools
     private LinearLayout spoolList;
+    private TextView spoolSummary;
+    private final Map<String,TextView> trayAmounts = new HashMap<>();
+
+    static boolean matchingSpool(SpoolStore.Spool spool, TrayPlan.Tray tray) {
+        return spool != null && spool.type.equalsIgnoreCase(tray.type)
+                && Objects.equals(spool.colour,tray.colour) && spool.slot.equals(SpoolStore.slot(tray));
+    }
+    private void meter(SpoolStore.Spool spool) {
+        if (spool == null || !(spool.size > 0)) return;
+        ProgressBar level = new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        level.setMax(100); level.setProgress((int)Math.round(spool.left*100/spool.size));
+        level.setProgressTintList(ColorStateList.valueOf(spool.left < 100 ? AMBER : TEAL));
+        level.setProgressBackgroundTintList(ColorStateList.valueOf(TRACK));
+        level.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        spoolList.addView(level,new LinearLayout.LayoutParams(-1,dp(10)));
+    }
     private String renderedSpools;
     /** One row per loaded tray with its spool's filament left, then the shelf; rebuilt only when something shown changed. */
     private void renderSpools(JSONObject canvas) {
@@ -3886,19 +3961,35 @@ public final class MainActivity extends Activity {
         List<TrayPlan.Tray> loaded = canvas == null ? new ArrayList<>() : TrayPlan.trays(canvas);
         SpoolStore store = spools(); List<SpoolStore.Spool> all = store.all();
         StringBuilder key = new StringBuilder(); for (TrayPlan.Tray t : loaded) key.append(t.label()).append(';');
-        for (SpoolStore.Spool s : all) key.append(s.id).append(s.slot).append(Math.round(s.left)).append(s.passport).append(';');
+        for (SpoolStore.Spool s : all) key.append(s.id).append(s.slot).append(s.left).append("/").append(s.size).append("/").append(s.dried).append("/").append(s.passport).append(';');
         if (key.toString().equals(renderedSpools)) return;
         renderedSpools = key.toString(); spoolList.removeAllViews();
         if (loaded.isEmpty()) label(spoolList, "No loaded CANVAS trays reported. Refresh status on the Print tab to see them.", 13, MUTED, false);
         boolean first = true;
+        int known = 0, low = 0;
         for (TrayPlan.Tray tray : loaded) {
             SpoolStore.Spool spool = store.inSlot(SpoolStore.slot(tray));
-            String detail = spool == null ? "Spool not set: tap to say how much is on it" : String.format(Locale.getDefault(), "About %.0f g left of %.0f g", spool.left, spool.size)
+            boolean mismatch = spool != null && !matchingSpool(spool,tray);
+            if (mismatch) spool = null;
+            if (spool != null) { known++; if (spool.left < 100) low++; }
+            TextView amount = trayAmounts.get(SpoolStore.slot(tray));
+            if (amount != null) {
+                String text = mismatch ? "Check" : spool == null ? "Set spool" : "≈" + Math.round(spool.left) + " g";
+                amount.setText(text);
+                amount.setTextColor(mismatch || spool != null && spool.left < 100 ? AMBER : TEAL);
+                View cell = (View)amount.getParent();
+                cell.setContentDescription(tray.where() + ", " + tray.material() + ", " + text + ". Manage spool");
+            }
+            String detail = mismatch ? "Tray material changed. Check the spool assignment." : spool == null ? "Tap to set the starting weight" : String.format(Locale.getDefault(), "About %.0f g left of %.0f g", spool.left, spool.size)
                 + (spool.left < 100 ? " · running low" : "") + " · " + spool.dryWords(System.currentTimeMillis())
                 + (spool.passport.isEmpty() ? "" : "\nPassport: " + SpoolPassport.words(spool.passport));
             listRow(spoolList, "Tray " + tray.trayId + (tray.canvasId > 0 ? " (CANVAS " + tray.canvasId + ")" : "") + " · " + tray.material(), detail, !first, () -> spoolDialog(tray));
+            meter(spool);
             first = false;
         }
+        spoolSummary.setVisibility(loaded.isEmpty() ? View.GONE : View.VISIBLE);
+        spoolSummary.setText(known + " of " + loaded.size() + " loaded spools tracked" + (low > 0 ? " · " + low + " below 100 g" : "") + ". Tap a loaded tray to edit.");
+        spoolSummary.setTextColor(low > 0 ? AMBER : MUTED);
         List<SpoolStore.Spool> shelf = store.shelf();
         if (!shelf.isEmpty()) {
             TextView heading = label(spoolList, "On the shelf", 14, INK, true); heading.setPadding(0, dp(10), 0, 0); A11y.heading(heading);
@@ -3906,6 +3997,7 @@ public final class MainActivity extends Activity {
             for (SpoolStore.Spool spool : shelf) {
                 listRow(spoolList, spool.material(), String.format(Locale.getDefault(), "About %.0f g left of %.0f g", spool.left, spool.size) + " · " + spool.dryWords(System.currentTimeMillis())
                     + (spool.passport.isEmpty() ? "" : "\nPassport: " + SpoolPassport.words(spool.passport)), !first, () -> shelfDialog(spool));
+                meter(spool);
                 first = false;
             }
         }
@@ -3913,6 +4005,10 @@ public final class MainActivity extends Activity {
     /** What to do with a tray's spool. Nothing here talks to the printer. */
     private void spoolDialog(TrayPlan.Tray tray) {
         SpoolStore store = spools(); SpoolStore.Spool spool = store.inSlot(SpoolStore.slot(tray));
+        if (spool != null && !matchingSpool(spool,tray)) {
+            message("Tray contents changed. Refresh the printer status before editing this spool.");
+            return;
+        }
         List<String> names = new ArrayList<>(); List<Runnable> actions = new ArrayList<>();
         if (spool != null) { names.add("Set filament left…"); actions.add(() -> amountDialog("Filament left on this spool", spool.size, spool.left, false, (size, left) -> { store.setLeft(spool.id, left, System.currentTimeMillis()); render(); })); }
         if (spool != null) { names.add("Dried it today"); actions.add(() -> { store.setDried(spool.id, System.currentTimeMillis(), System.currentTimeMillis()); render(); }); }
@@ -4002,6 +4098,7 @@ public final class MainActivity extends Activity {
         String key = trayKey(canvas);
         if (java.util.Objects.equals(key, renderedCanvas)) return;
         renderedCanvas = key; trayList.removeAllViews(); trayStrip.removeAllViews();
+        trayAmounts.clear(); renderedSpools = null;
         try { buildTrays(canvas); } finally { renderTrayDetails(); }
     }
     /** What the tray strip and list show, as one string: units, their trays (material, name, colour, range) and the active tray. */
@@ -4055,12 +4152,27 @@ public final class MainActivity extends Activity {
                 if (active) { TextView chip = new TextView(this); chip.setTextSize(12); chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD); chip.setPadding(dp(10), dp(4), dp(10), dp(4)); chip(chip, "Active", TEAL); row.addView(chip); }
                 row.setContentDescription("Tray " + trayId + ", " + (type.isEmpty() ? "empty" : type + " " + name) + (colour == null ? "" : ", " + colourWords(colour)) + (active ? ", active" : ""));
                 trayList.addView(row);
-                strip.addView(trayCell(trayId, type, colour, active, row.getContentDescription()), stripCell(strip.getChildCount()));
+                if (strip.getChildCount() >= (compactDashboard() ? 2 : 4)) {
+                    strip = new LinearLayout(this);
+                    LinearLayout.LayoutParams next = new LinearLayout.LayoutParams(-1,-2);
+                    next.topMargin = dp(8); trayStrip.addView(strip,next);
+                }
+                LinearLayout cell = (LinearLayout)trayCell(trayId,type,colour,active,row.getContentDescription());
+                if (active) label(cell,"Active",12,TEAL,true).setGravity(Gravity.CENTER);
+                if (online && id >= 0 && trayId >= 0 && !type.isEmpty()) {
+                    TrayPlan.Tray loaded = new TrayPlan.Tray(id,trayId,type,name,tray.optString("brand"),colour);
+                    TextView amount = label(cell,"",12,TEAL,true);
+                    amount.setGravity(Gravity.CENTER);
+                    trayAmounts.put(SpoolStore.slot(loaded),amount);
+                    cell.setOnClickListener(v -> spoolDialog(loaded));
+                    A11y.clickLabel(cell,"Manage spool");
+                }
+                strip.addView(cell,stripCell(strip.getChildCount()));
             }
         }
     }
     private LinearLayout.LayoutParams stripCell(int index) { LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(0, -2, 1); if (index > 0) layout.leftMargin = dp(8); return layout; }
-    /** One tray in the strip: a colour bar (outlined when active, hollow when empty), its number and material. Tapping it opens the details. */
+    /** Loaded trays open the local spool editor. Empty or offline trays toggle general details. */
     private View trayCell(int trayId, String type, String colour, boolean active, CharSequence description) {
         LinearLayout cell = new LinearLayout(this); cell.setOrientation(LinearLayout.VERTICAL); cell.setGravity(Gravity.CENTER_HORIZONTAL); cell.setPadding(0, dp(2), 0, dp(2));
         View bar = new View(this); GradientDrawable fill = new GradientDrawable(); fill.setCornerRadius(dp(8));

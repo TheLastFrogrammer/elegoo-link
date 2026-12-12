@@ -49,9 +49,29 @@ public final class RecordingsActivity extends Activity {
         blue = dark ? 0xff3987e5 : 0xff2a78d6; orange = dark ? 0xffd95926 : 0xffeb6834; aqua = dark ? 0xff199e70 : 0xff149a69;
         ScrollView scroll = new ScrollView(this); scroll.setBackgroundColor(background); scroll.setFitsSystemWindows(true);
         content = new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL); content.setPadding(dp(16), dp(16), dp(16), dp(24)); scroll.addView(content); target = content;
-        setContentView(scroll);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL); root.setFitsSystemWindows(true);
+        root.setBackgroundColor(background); scroll.setFitsSystemWindows(false);
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        setContentView(root);
         String meta = getIntent().getStringExtra(EXTRA_META);
         if (meta == null) showList(); else showRecording(new File(meta));
+        if (!sections.isEmpty() && !Showcase.running()) {
+            SectionJumps jumps = new SectionJumps(this,scroll,dark);
+            root.addView(jumps,0,new LinearLayout.LayoutParams(-1,-2));
+            for (PageSection part : sections) {
+                String title;
+                switch (part.key) {
+                    case "recording.glance": title = "Overview"; break;
+                    case "recording.failure": title = "Failure"; break;
+                    case "recording.happened": title = "Events"; break;
+                    case "recording.pictures": title = "Media"; break;
+                    case "recording.layers": title = "Layers"; break;
+                    default: title = part.name;
+                }
+                jumps.add(title,part.block,() -> part.set(true,false));
+            }
+        }
         if (meta != null && getIntent().getBooleanExtra(Showcase.EXTRA, false) && Showcase.stage == Showcase.RECORDING) showcase(scroll);
     }
 
@@ -565,6 +585,8 @@ public final class RecordingsActivity extends Activity {
         hero();
         long ended = recording.end > 0 ? recording.end : recording.lastSample;
         LinearLayout tiles = new LinearLayout(this); tiles.setOrientation(LinearLayout.HORIZONTAL); target.addView(tiles);
+        if (getResources().getConfiguration().screenWidthDp < 370 || getResources().getConfiguration().fontScale > 1.2f)
+            tiles.setOrientation(LinearLayout.VERTICAL);
         tile(tiles, "Duration", duration(recording.duration()), 0);
         tile(tiles, "Result", outcome(recording.outcome), dp(8));
         tile(tiles, "Ended", ended > 0 ? endedWords(recording.start, ended, Locale.getDefault(), TimeZone.getDefault()) : "—", dp(8));
@@ -653,7 +675,9 @@ public final class RecordingsActivity extends Activity {
         boolean all = Showcase.running();
         LinearLayout charts = all ? target : card();
         if (!all) A11y.heading(label(charts, "Readings over time", 15, ink, true));
-        LinearLayout choices = new LinearLayout(this); choices.setOrientation(LinearLayout.HORIZONTAL); if (!all) charts.addView(choices);
+        LinearLayout choices = new LinearLayout(this); choices.setOrientation(LinearLayout.HORIZONTAL);
+        HorizontalScrollView chooser = new HorizontalScrollView(this);
+        if (!all) { chooser.addView(choices); charts.addView(chooser,new LinearLayout.LayoutParams(-1,-2)); }
         List<View> shownCharts = new ArrayList<>(); List<Button> chips = new ArrayList<>();
         String[][] names = {{"Progress", "Progress"}, {"Layer", "Layer number"}, {"Temps", "Temperatures"}, {"Fans", "Fan speed"}, {"Speed", "Speed (as the printer reports it)"}};
         List<List<ChartView.Series>> series = Arrays.asList(
@@ -676,10 +700,26 @@ public final class RecordingsActivity extends Activity {
             View chart = chart(all ? card() : charts, names[i][1], units[i], t, series.get(i), ranges[i][0], ranges[i][1]);
             if (chart == null) continue;
             shownCharts.add(chart); int index = shownCharts.size() - 1;
-            if (!all) { action(choices, names[i][0], () -> { prefs.edit().putInt("recordingChart", index).apply(); pick[0].run(); }); Button chip = (Button) choices.getChildAt(choices.getChildCount() - 1); chip.setMaxLines(1); chip.setTextSize(14); chip.setPadding(0, dp(8), 0, dp(8)); ((LinearLayout.LayoutParams) chip.getLayoutParams()).weight = names[i][0].length() > 6 ? 1.4f : 1; chips.add(chip); }
+            if (!all) {
+                String metric = names[i][0];
+                Button chip = action(choices,metric,() -> {
+                    prefs.edit().putString("recordingMetric",metric).putInt("recordingChart",index).apply();
+                    pick[0].run();
+                });
+                chip.setSingleLine(); chip.setTextSize(14); chip.setPadding(dp(14),dp(8),dp(14),dp(8));
+                chip.setMinWidth(dp(60)); chip.setMinimumWidth(dp(60));
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams)chip.getLayoutParams();
+                lp.weight = 0; lp.width = -2;
+                chips.add(chip);
+            }
         }
         pick[0] = () -> {
-            int chosen = Math.min(prefs.getInt("recordingChart", 0), shownCharts.size() - 1);
+            // A recording without layer or fan data omits those chips. Match by name before falling back.
+            String metric = prefs.getString("recordingMetric","");
+            int chosen = metric.isEmpty() ? Math.max(0,Math.min(prefs.getInt("recordingChart",0),chips.size()-1)) : 0;
+            for (int i=0;i<chips.size();i++) if (metric.contentEquals(chips.get(i).getText())) chosen=i;
+            Button active = chips.get(chosen);
+            active.post(() -> chooser.smoothScrollTo(active.getLeft()-(chooser.getWidth()-active.getWidth())/2,0));
             for (int i = 0; i < shownCharts.size(); i++) {
                 boolean on = i == chosen; shownCharts.get(i).setVisibility(on ? View.VISIBLE : View.GONE);
                 chips.get(i).setTextColor(on ? (dark ? 0xff0e1417 : Color.WHITE) : accent);
@@ -1844,7 +1884,9 @@ public final class RecordingsActivity extends Activity {
         LinearLayout tile = new LinearLayout(this); tile.setOrientation(LinearLayout.VERTICAL); tile.setPadding(dp(12), dp(10), dp(12), dp(10));
         GradientDrawable shape = new GradientDrawable(); shape.setColor(surface); shape.setCornerRadius(dp(16)); tile.setBackground(shape);
         label(tile, caption, 12, muted, false); label(tile, value, 16, ink, true);   // wraps at large font sizes; the row takes the tallest tile
-        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(0, -1, 1); layout.leftMargin = gap; layout.topMargin = dp(8); row.addView(tile, layout);
+        boolean stack = row.getOrientation() == LinearLayout.VERTICAL;
+        LinearLayout.LayoutParams layout = stack ? new LinearLayout.LayoutParams(-1,-2) : new LinearLayout.LayoutParams(0,-1,1);
+        layout.leftMargin = stack ? 0 : gap; layout.topMargin = dp(8); row.addView(tile,layout);
     }
     /** "Last reading 10:53 · progress 100 % · …" as one capitalised reading a line, each unit kept with its number. */
     static String readingLines(String reading) {

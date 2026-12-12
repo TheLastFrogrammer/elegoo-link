@@ -157,7 +157,71 @@ public class ScreenshotTest {
                 File file = new File(out, prefix + names[i] + "-" + theme + ".png"); file.getParentFile().mkdirs();
                 try (FileOutputStream stream = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream); }
             }
+            detailShots(activity,service,out,prefix,theme,width,height);
         }
+    }
+
+    private static Object fieldOf(Object owner,String key) throws Exception {
+        Field f = owner.getClass().getDeclaredField(key); f.setAccessible(true); return f.get(owner);
+    }
+    private static void noArgs(Object owner,String name) throws Exception {
+        Method m = owner.getClass().getDeclaredMethod(name); m.setAccessible(true); m.invoke(owner);
+    }
+    @SuppressWarnings("unchecked")
+    private static void detailShots(MainActivity a, PrinterService service, String out, String prefix, String theme, int width, int height) throws Exception {
+        String suffix = "-" + theme + ".png";
+        service.feedback="";
+        service.filePage = new JSONObject("{file_list:[{filename:'M6_WASHERS-1.gcode',size:87341,layer:5,print_time:780},{filename:'Bracket_housing_rev_B_PETG_0.20mm_strength.gcode',size:3254177,layer:212,print_time:7450},{filename:'Cable_clip.gcode',size:264151,layer:64,print_time:1800}],total:3}");
+        service.filesAt=System.nanoTime();
+        SpoolStore store = SpoolStore.at(new File(a.getFilesDir(),"spools.json"));
+        for (TrayPlan.Tray tray : TrayPlan.trays(service.canvas))
+            store.put(tray,1000,tray.trayId == 0 ? 72 : tray.trayId == 1 ? 620 : 310,System.currentTimeMillis());
+        Method page = MainActivity.class.getDeclaredMethod("selectPage",int.class); page.setAccessible(true);
+        for (int i=0;i<2;i++) {
+            page.invoke(a,i==0?2:1);
+            Object section=fieldOf(a,i==0?"printerFilesSection":"filamentSection");
+            Method open=MainActivity.class.getDeclaredMethod("openSection",section.getClass());
+            open.setAccessible(true); open.invoke(a,section);
+            noArgs(a,"render");
+            draw(a.getWindow().getDecorView(),width,height,new File(out,prefix+(i==0?"browser":"filament")+suffix));
+        }
+        android.content.SharedPreferences prefs=a.getSharedPreferences("workshop-settings",0);
+        prefs.edit().putBoolean(PageSection.KEY+"recording.charts",false).apply();
+        android.content.Intent intent = new android.content.Intent(a,RecordingsActivity.class)
+                .putExtra(RecordingsActivity.EXTRA_META,service.recorder.list().get(0).meta.getAbsolutePath());
+        RecordingsActivity record=Robolectric.buildActivity(RecordingsActivity.class,intent).setup().get();
+        draw(record.getWindow().getDecorView(),width,height,new File(out,prefix+"record"+suffix));
+        java.util.List<PageSection> sections=(java.util.List<PageSection>)fieldOf(record,"sections");
+        android.widget.LinearLayout content=(android.widget.LinearLayout)fieldOf(record,"content");
+        android.view.ViewGroup root=(android.view.ViewGroup)content.getParent().getParent();
+        android.view.ViewGroup buttons=(android.view.ViewGroup)((SectionJumps)root.getChildAt(0)).getChildAt(0);
+        for (int i=0;i<sections.size();i++) if (sections.get(i).key.endsWith(".charts")) {
+            buttons.getChildAt(i).performClick();
+            org.junit.Assert.assertTrue(sections.get(i).isOpen());
+            org.junit.Assert.assertFalse(prefs.getBoolean(PageSection.KEY+"recording.charts",true));
+            View decor=record.getWindow().getDecorView();
+            decor.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
+            decor.layout(0,0,width,height);
+            decor.getViewTreeObserver().dispatchOnPreDraw();
+            draw(decor,width,height,new File(out,prefix+"charts"+suffix));
+        }
+        // The JVM cannot load the ARM engine. Render the real form and a local STL without invoking native slicing.
+        SliceActivity slice=Robolectric.buildActivity(SliceActivity.class).setup().get();
+        android.widget.LinearLayout form=(android.widget.LinearLayout)fieldOf(slice,"content");
+        if (fieldOf(slice,"jumps")==null) {
+            form.removeViewAt(form.getChildCount()-1);
+            noArgs(slice,"build");
+        }
+        File model=new File(slice.getCacheDir(),"Bracket_rev_B.stl");
+        String[] corners={"0 0 0","3 0 0","3 2 0","0 2 0","0 0 1","3 0 1","3 2 1","0 2 1"};
+        try (java.io.PrintWriter print=new java.io.PrintWriter(model)) {
+            print.println("solid bracket");
+            for(int j:new int[]{0,1,5,0,5,4,1,2,6,1,6,5,4,5,6,4,6,7}) print.println("vertex "+corners[j]);
+        }
+        ((java.util.List<File>)fieldOf(slice,"models")).add(model);
+        noArgs(slice,"showModels"); noArgs(slice,"updateButtons");
+        Thread.sleep(200); org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        draw(slice.getWindow().getDecorView(),width,height,new File(out,prefix+"slicer"+suffix));
     }
 
     private static JSONObject idle() throws Exception {
