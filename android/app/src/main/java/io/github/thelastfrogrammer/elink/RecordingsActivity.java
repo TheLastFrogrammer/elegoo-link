@@ -44,8 +44,8 @@ public final class RecordingsActivity extends Activity {
         int appearance = getSharedPreferences("workshop-settings", MODE_PRIVATE).getInt("theme", 0);
         dark = appearance == 2 || appearance == 0 && (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         setTheme(dark ? R.style.WorkshopDark : R.style.WorkshopLight);
-        ink = dark ? 0xffe6eef1 : 0xff17252c; muted = dark ? 0xff9fb3bb : 0xff5a6d76; background = dark ? 0xff0e1417 : 0xfff2f5f6;
-        surface = dark ? 0xff182227 : Color.WHITE; grid = dark ? 0xff2a3a40 : 0xffe1e6e6;
+        ink = dark ? 0xffe6eef1 : 0xff17252c; muted = dark ? 0xff9fb3bb : 0xff5a6d76; background = dark ? WorkshopUi.NIGHT : WorkshopUi.DAY;
+        surface = dark ? WorkshopUi.PANEL : Color.WHITE; grid = dark ? 0xff2a3a40 : 0xffe1e6e6;
         blue = dark ? 0xff3987e5 : 0xff2a78d6; orange = dark ? 0xffd95926 : 0xffeb6834; aqua = dark ? 0xff199e70 : 0xff149a69;
         ScrollView scroll = new ScrollView(this); scroll.setBackgroundColor(background); scroll.setFitsSystemWindows(true);
         content = new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL); content.setPadding(dp(16), dp(16), dp(16), dp(24)); scroll.addView(content); target = content;
@@ -211,8 +211,8 @@ public final class RecordingsActivity extends Activity {
         LinearLayout results = new LinearLayout(this); results.setOrientation(LinearLayout.HORIZONTAL); card.addView(results);
         List<Button> resultButtons = new ArrayList<>();
         Runnable showResult = () -> { for (int i = 0; i < resultButtons.size(); i++) { boolean on = PrintJournal.RESULTS[i][0].equals(editing.result);
-            resultButtons.get(i).setTextColor(on ? (dark ? 0xff0e1417 : Color.WHITE) : accent);
-            ((android.graphics.drawable.RippleDrawable) resultButtons.get(i).getBackground()).getDrawable(0).setTint(on ? accent : (dark ? 0xff21343a : 0xffe2efed)); A11y.state(resultButtons.get(i), on ? "Chosen" : ""); } };
+            resultButtons.get(i).setTextColor(on ? (dark ? WorkshopUi.NIGHT : Color.WHITE) : accent);
+            ((android.graphics.drawable.RippleDrawable) resultButtons.get(i).getBackground()).getDrawable(0).setTint(on ? accent : (dark ? WorkshopUi.RAISED : WorkshopUi.PALE)); A11y.state(resultButtons.get(i), on ? "Chosen" : ""); } };
         for (String[] r : PrintJournal.RESULTS) {
             action(results, r[1], () -> { editing.result = editing.result.equals(r[0]) ? "" : r[0]; showResult.run(); saveJournal(); });
             resultButtons.add((Button) results.getChildAt(results.getChildCount() - 1));
@@ -331,7 +331,7 @@ public final class RecordingsActivity extends Activity {
         GradientDrawable shape = new GradientDrawable(); shape.setColor(surface); shape.setCornerRadius(dp(20));
         card.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(dark ? 0x4463d5c7 : 0x33006b65), shape, null));
         card.setClipToOutline(true);
-        android.widget.FrameLayout top = new android.widget.FrameLayout(this); top.setBackgroundColor(dark ? 0xff21343a : 0xffe2efed);
+        android.widget.FrameLayout top = new android.widget.FrameLayout(this); top.setBackgroundColor(dark ? WorkshopUi.RAISED : WorkshopUi.PALE);
         card.addView(top, new LinearLayout.LayoutParams(-1, dp(112)));
         ImageView picture = new ImageView(this); picture.setScaleType(ImageView.ScaleType.CENTER_CROP); picture.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         top.addView(picture, new android.widget.FrameLayout.LayoutParams(-1, -1));
@@ -606,7 +606,7 @@ public final class RecordingsActivity extends Activity {
         if (chartPictures.isEmpty()) return;
         int last = chartPictures.size() - 1; String at = ChartView.elapsed(pictureTimes[last]);
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
-        GradientDrawable shape = new GradientDrawable(); shape.setColor(dark ? 0xff21343a : 0xffe2efed); shape.setCornerRadius(dp(20)); frame.setBackground(shape); frame.setClipToOutline(true);
+        GradientDrawable shape = new GradientDrawable(); shape.setColor(dark ? WorkshopUi.RAISED : WorkshopUi.PALE); shape.setCornerRadius(dp(20)); frame.setBackground(shape); frame.setClipToOutline(true);
         ImageView picture = new ImageView(this); picture.setScaleType(ImageView.ScaleType.CENTER_CROP); picture.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         frame.addView(picture, new android.widget.FrameLayout.LayoutParams(-1, -1));
         TextView badge = new TextView(this); badge.setText("Latest picture · " + at + " into the print"); badge.setTextSize(12); badge.setTextColor(Color.WHITE); badge.setPadding(dp(10), dp(4), dp(10), dp(4));
@@ -665,7 +665,7 @@ public final class RecordingsActivity extends Activity {
             .setPositiveButton("Delete", (d, w) -> { new PrintRecorder(directory(this)).delete(recording); finish(); }).show());
         // Deleting looks unlike the other actions: the warning colour, outlined rather than filled.
         int danger = dark ? 0xffffb4ab : 0xffba1a1a; delete.setTextColor(danger);
-        GradientDrawable outline = new GradientDrawable(); outline.setColor(Color.TRANSPARENT); outline.setStroke(Math.max(1, dp(1)), danger); outline.setCornerRadius(dp(24));
+        GradientDrawable outline = new GradientDrawable(); outline.setColor(Color.TRANSPARENT); outline.setStroke(Math.max(1, dp(1)), danger); outline.setCornerRadius(dp(WorkshopUi.ACTION_RADIUS));
         delete.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf((danger & 0x00ffffff) | 0x33000000), outline, null));
         ((LinearLayout.LayoutParams) delete.getLayoutParams()).topMargin = dp(16);
     }
@@ -722,8 +722,8 @@ public final class RecordingsActivity extends Activity {
             active.post(() -> chooser.smoothScrollTo(active.getLeft()-(chooser.getWidth()-active.getWidth())/2,0));
             for (int i = 0; i < shownCharts.size(); i++) {
                 boolean on = i == chosen; shownCharts.get(i).setVisibility(on ? View.VISIBLE : View.GONE);
-                chips.get(i).setTextColor(on ? (dark ? 0xff0e1417 : Color.WHITE) : accent);
-                ((android.graphics.drawable.RippleDrawable) chips.get(i).getBackground()).getDrawable(0).setTint(on ? accent : (dark ? 0xff21343a : 0xffe2efed));
+                chips.get(i).setTextColor(on ? (dark ? WorkshopUi.NIGHT : Color.WHITE) : accent);
+                ((android.graphics.drawable.RippleDrawable) chips.get(i).getBackground()).getDrawable(0).setTint(on ? accent : (dark ? WorkshopUi.RAISED : WorkshopUi.PALE));
                 chips.get(i).setSelected(on);
                 A11y.state(chips.get(i), on ? "Chosen" : "");
             }
@@ -1318,9 +1318,9 @@ public final class RecordingsActivity extends Activity {
             int chosen = Math.min(prefs.getInt("headChart", 0), 1);
             for (int i = 0; i < 2; i++) {
                 boolean on = i == chosen; views[i].setVisibility(on ? View.VISIBLE : View.GONE);
-                buttons.get(i).setTextColor(on ? (dark ? 0xff0e1417 : Color.WHITE) : accent);
+                buttons.get(i).setTextColor(on ? (dark ? WorkshopUi.NIGHT : Color.WHITE) : accent);
                 if (buttons.get(i).getBackground() instanceof android.graphics.drawable.RippleDrawable)
-                    ((android.graphics.drawable.RippleDrawable) buttons.get(i).getBackground()).getDrawable(0).setTint(on ? accent : (dark ? 0xff21343a : 0xffe2efed));
+                    ((android.graphics.drawable.RippleDrawable) buttons.get(i).getBackground()).getDrawable(0).setTint(on ? accent : (dark ? WorkshopUi.RAISED : WorkshopUi.PALE));
                 A11y.state(buttons.get(i), on ? "Chosen" : "");
             }
         };
@@ -1878,7 +1878,7 @@ public final class RecordingsActivity extends Activity {
     }
     private LinearLayout card(LinearLayout parent) {
         LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(dp(16), dp(12), dp(16), dp(12));
-        GradientDrawable shape = new GradientDrawable(); shape.setColor(surface); shape.setCornerRadius(dp(20)); card.setBackground(shape);
+        card.setBackground(WorkshopUi.panel(this,dark,false));
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2); layout.topMargin = dp(12); parent.addView(card, layout); return card;
     }
     private void tile(LinearLayout row, String caption, String value, int gap) {
@@ -1903,7 +1903,7 @@ public final class RecordingsActivity extends Activity {
     private Button action(LinearLayout row, String text, Runnable run) {
         Button button = new A11y.DimButton(this); button.setText(text); button.setAllCaps(false); button.setMinHeight(dp(48)); button.setOnClickListener(v -> run.run());
         int accent = dark ? 0xff5fd4c4 : 0xff00796b; button.setTextColor(accent); button.setPadding(dp(10), dp(8), dp(10), dp(8));
-        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable(); shape.setColor(dark ? 0xff21343a : 0xffe2efed); shape.setCornerRadius(dp(24));
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable(); shape.setColor(dark ? WorkshopUi.RAISED : WorkshopUi.PALE); shape.setCornerRadius(dp(WorkshopUi.ACTION_RADIUS));
         button.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(dark ? 0x4463d5c7 : 0x33006b65), shape, null));
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(0, -2, 1); layout.topMargin = dp(8); if (row.getChildCount() > 0) layout.leftMargin = dp(8); row.addView(button, layout);
         return button;

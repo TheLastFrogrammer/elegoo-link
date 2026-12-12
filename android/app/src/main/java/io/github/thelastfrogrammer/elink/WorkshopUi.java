@@ -15,6 +15,22 @@ import java.util.List;
 
 /** The app's colours and the card, label, button and spinner styles, for screens built in code. */
 final class WorkshopUi {
+    // Shared visual scale for the main workspace, slicer and print journal.
+    static final int ACTION_RADIUS = 13;
+    static final int NIGHT = 0xff0e131b, DAY = 0xfff0f3f7;
+    static final int PANEL = 0xff19222e, RAISED = 0xff243343, PALE = 0xffe7edf4;
+    static GradientDrawable panel(android.content.Context context, boolean night, boolean featured) {
+        float d=context.getResources().getDisplayMetrics().density;
+        int base=night ? PANEL : Color.WHITE;
+        GradientDrawable shape = featured
+            ? new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{night?0xff163638:0xffe1f7f2,base,base})
+            : new GradientDrawable();
+        if (!featured) shape.setColor(base);
+        shape.setCornerRadius((featured?22:17)*d);
+        shape.setStroke(Math.max(1,Math.round(.7f*d)),featured ? (night?0xff305253:0xffbfddd9) : (night?0xff293443:0xffdce3ec));
+        return shape;
+    }
+
     final Activity activity;
     final boolean dark;
     final int ink, muted, teal, background, surface, button, error;
@@ -27,7 +43,7 @@ final class WorkshopUi {
         dark = appearance == 2 || appearance == 0 && (activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         activity.setTheme(dark ? R.style.WorkshopDark : R.style.WorkshopLight);
         ink = dark ? 0xffe6eef1 : 0xff17252c; muted = dark ? 0xff9fb3bb : 0xff5a6d76; teal = dark ? 0xff5fd4c4 : 0xff00796b;
-        background = dark ? 0xff0e1417 : 0xfff2f5f6; surface = dark ? 0xff182227 : Color.WHITE; button = dark ? 0xff21343a : 0xffe2efed;
+        background = dark ? NIGHT : DAY; surface = dark ? PANEL : Color.WHITE; button = dark ? RAISED : PALE;
         error = dark ? 0xffffb4ab : 0xffba1a1a;
     }
 
@@ -199,7 +215,7 @@ final class WorkshopUi {
 
     LinearLayout card(LinearLayout parent, String title) {
         LinearLayout card = new LinearLayout(activity); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        GradientDrawable shape = new GradientDrawable(); shape.setColor(surface); shape.setCornerRadius(dp(20)); card.setBackground(shape);
+        card.setBackground(panel(activity,dark,false));
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2); layout.topMargin = dp(12); parent.addView(card, layout);
         if (title != null) A11y.heading(label(card, title, 17, ink, true));
         return card;
@@ -227,7 +243,7 @@ final class WorkshopUi {
     Button styled(String text, Runnable action, boolean primary) {
         Button view = new A11y.DimButton(activity); view.setText(text); view.setAllCaps(false); view.setMinHeight(dp(48)); view.setPadding(dp(10), dp(8), dp(10), dp(8));
         ColorStateList textColor = new ColorStateList(new int[][] {new int[] {-android.R.attr.state_enabled}, new int[] {}}, new int[] {muted, primary ? (dark ? 0xff00201c : Color.WHITE) : teal});
-        GradientDrawable shape = new GradientDrawable(); shape.setCornerRadius(dp(24));
+        GradientDrawable shape = new GradientDrawable(); shape.setCornerRadius(dp(ACTION_RADIUS));
         shape.setColor(primary ? new ColorStateList(new int[][] {new int[] {-android.R.attr.state_enabled}, new int[] {}}, new int[] {button, teal}) : ColorStateList.valueOf(button));
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(dark ? 0x4463d5c7 : 0x33006b65), shape, null));
         view.setTextColor(textColor); view.setOnClickListener(v -> action.run()); return view;

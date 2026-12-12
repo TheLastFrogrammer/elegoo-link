@@ -51,8 +51,8 @@ public final class MainActivity extends Activity {
     private GcodeInspector.Report renderedReport;
     private Button materialDetails;
     private Button saveCopy, shareInspection, clearCopy, cancelDownload, layerCharts;
-    private int INK = 0xff17252c, MUTED = 0xff5a6d76, TEAL = 0xff00796b, BACKGROUND = 0xfff2f5f6, SURFACE = Color.WHITE, BUTTON = 0xffe2efed,
-        TILE = 0xfff4f8f8, TRACK = 0xffdbe6e6, ERROR = 0xffb3261e, AMBER = 0xff855700, NAV = Color.WHITE;
+    private int INK = 0xff17252c, MUTED = 0xff5a6d76, TEAL = 0xff00796b, BACKGROUND = WorkshopUi.DAY, SURFACE = Color.WHITE, BUTTON = WorkshopUi.PALE,
+        TILE = 0xfff3f6fa, TRACK = 0xffdfe6ee, ERROR = 0xffb3261e, AMBER = 0xff855700, NAV = Color.WHITE;
     private boolean dark;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService checks = Executors.newSingleThreadExecutor();
@@ -79,7 +79,7 @@ public final class MainActivity extends Activity {
     }
     private void styleSegment(Button button, boolean selected) {
         if (button == null) return;
-        GradientDrawable shape = new GradientDrawable(); shape.setCornerRadius(dp(24)); shape.setColor(selected ? TEAL : BUTTON);
+        GradientDrawable shape = new GradientDrawable(); shape.setCornerRadius(dp(WorkshopUi.ACTION_RADIUS)); shape.setColor(selected ? TEAL : BUTTON);
         button.setBackground(shape); button.setTextColor(selected ? (dark ? 0xff00201c : Color.WHITE) : TEAL);
         button.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
         A11y.tab(button, selected);
@@ -146,6 +146,9 @@ public final class MainActivity extends Activity {
     private TextView monitorCameraInfo, percentText;
     private Button monitorCameraStart, trayDetails;
     private SegmentBar jobBar;
+    private ProgressDial dial;
+    private FrameLayout dialFrame;
+    private TextView dialValue, pageLabel;
     /** Dashboard pieces of the hero: "Done at" beside the percentage, the Elapsed / Remaining / Layer tiles, Light beside Pause and Stop, the camera's badge. */
     /** Temperatures, fans & speed: what the heaters and fans are doing now, above the controls that change them. */
     private TextView tuneNozzle, tuneBed, tunePartFan, tuneAuxFan, tuneChamberFan; private LinearLayout tuneReadout;
@@ -188,8 +191,8 @@ public final class MainActivity extends Activity {
         settings = getSharedPreferences("workshop-settings", MODE_PRIVATE);
         int appearance = settings.getInt("theme", 0);
         dark = appearance == 2 || appearance == 0 && (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        if (dark) { INK = 0xffe6eef1; MUTED = 0xff9fb3bb; TEAL = 0xff5fd4c4; BACKGROUND = 0xff0e1417; SURFACE = 0xff182227; BUTTON = 0xff21343a;
-            TILE = 0xff1e2a30; TRACK = 0xff2a3a40; ERROR = 0xffffb4ab; AMBER = 0xffe8c06a; NAV = 0xff141c20; }
+        if (dark) { INK = 0xffe6eef1; MUTED = 0xff9fb3bb; TEAL = 0xff5fd4c4; BACKGROUND = WorkshopUi.NIGHT; SURFACE = WorkshopUi.PANEL; BUTTON = WorkshopUi.RAISED;
+            TILE = 0xff202c3b; TRACK = 0xff303f51; ERROR = 0xffffb4ab; AMBER = 0xffe8c06a; NAV = 0xff121b26; }
         setTheme(dark ? R.style.WorkshopDark : R.style.WorkshopLight);
         super.onCreate(saved);
         if (saved != null) { pendingExportHash = saved.getString("exportHash", ""); String uri = saved.getString("exportUri", ""); if (!uri.isEmpty()) pendingExportUri = android.net.Uri.parse(uri); }
@@ -216,6 +219,10 @@ public final class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this); bar.setOrientation(LinearLayout.VERTICAL); bar.setPadding(dp(16), dp(8), dp(6), dp(6)); bar.setBackgroundColor(BACKGROUND);
         root.addView(bar, 0, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout header = new LinearLayout(this); header.setOrientation(LinearLayout.HORIZONTAL); header.setGravity(Gravity.CENTER_VERTICAL); bar.addView(header);
+        pageLabel = new TextView(this);
+        pageLabel.setTextSize(21); pageLabel.setTypeface(Typeface.DEFAULT_BOLD); pageLabel.setTextColor(INK);
+        pageLabel.setPadding(0,0,dp(12),0); pageLabel.setVisibility(View.GONE);
+        A11y.heading(pageLabel); header.addView(pageLabel,new LinearLayout.LayoutParams(-2,-2));
         title = new TextView(this); title.setText("Link Workshop");
         title.setTextSize(20); title.setTextColor(INK); title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setMaxLines(largeText ? 2 : 1); title.setEllipsize(android.text.TextUtils.TruncateAt.END); title.setMinHeight(dp(48)); title.setGravity(Gravity.CENTER_VERTICAL);
@@ -367,6 +374,7 @@ public final class MainActivity extends Activity {
         label(getStarted, "Slice a model on this phone, then send the file to the printer.", 13, MUTED, false);
         rowButton(row(getStarted), "Slice a model…", () -> startActivityForResult(new Intent(this, SliceActivity.class), SLICE), false);
         LinearLayout hero = card(null); heroCard = hero;
+        hero.setBackground(WorkshopUi.panel(this,dark,true));
         // Live camera on top while printing: the printer's own stream on this network, started by the user (then remembered),
         // and stopped whenever this tab or the app is out of sight. Through the cloud the button opens the cloud camera.
         // Built here, placed under the progress bar and stat tiles below. Hide camera folds it to one Show camera button (remembered).
@@ -383,7 +391,7 @@ public final class MainActivity extends Activity {
         snapshotChip = overlayChip(overlayButtons, "Snapshot", 0, this::saveSnapshot); snapshotChip.setContentDescription("Save a snapshot of the camera to the phone");
         fullChip = overlayChip(overlayButtons, "Full screen", 0, () -> { if (toolpathPreviewOn()) openLiveToolpath(); else cameraFullScreen(); }); fullChip.setContentDescription("Show the camera full screen");
         // Chosen in Print options: the running print's toolpath, drawn up to the nozzle, in place of the camera.
-        toolpathPreview = new LiveToolpathPreview(this, monitorFrame, 1, dark ? 0xff0e1417 : 0xfff2f5f6, dark, this::openLiveToolpath, () -> main.post(this::render));
+        toolpathPreview = new LiveToolpathPreview(this, monitorFrame, 1, dark ? WorkshopUi.NIGHT : WorkshopUi.DAY, dark, this::openLiveToolpath, () -> main.post(this::render));
         monitorCameraInfo = label(monitorBody, "", 12, MUTED, false);
         choosePath = rowButton(row(monitorBody), "Open Live toolpath", this::openLiveToolpath, false);
         LinearLayout cameraButtons = row(monitorBody);
@@ -407,7 +415,21 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams thumbLayout = new LinearLayout.LayoutParams(dp(88), dp(88)); thumbLayout.rightMargin = dp(14); heroRow.addView(jobThumb, thumbLayout); jobThumb.setVisibility(View.GONE);
         LinearLayout heroText = new LinearLayout(this); heroText.setOrientation(LinearLayout.VERTICAL); heroRow.addView(heroText, new LinearLayout.LayoutParams(0, -2, 1));
         state = A11y.polite(label(heroText, "Waiting for printer", 20, INK, true));
-        job = label(heroText, "", 14, INK, false); job.setMaxLines(2); job.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        job = label(heroText, "", 15, INK, false); job.setMaxLines(2); job.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        dialFrame = new FrameLayout(this);
+        int diameter = dp(compactDashboard() ? 88 : 104);
+        LinearLayout.LayoutParams ring = new LinearLayout.LayoutParams(diameter,diameter);
+        ring.leftMargin=dp(8);
+        heroRow.addView(dialFrame,ring);
+        dial = new ProgressDial(this, dark ? 0xff354759 : 0xffd2e3e6);
+        dialFrame.addView(dial,new FrameLayout.LayoutParams(-1,-1));
+        dialValue = new TextView(this); dialValue.setGravity(Gravity.CENTER);
+        dialValue.setTextColor(INK); dialValue.setTypeface(Typeface.DEFAULT_BOLD);
+        dialValue.setFontFeatureSettings("tnum"); dialValue.setMaxLines(1);
+        dialValue.setAutoSizeTextTypeUniformWithConfiguration(14,28,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        int inside = Math.round(.72f*diameter);
+        dialFrame.addView(dialValue,new FrameLayout.LayoutParams(inside,inside,Gravity.CENTER));
+        dialFrame.setVisibility(View.GONE);
         // Stack the estimate when large type or a narrow screen would squeeze the percentage.
         LinearLayout percentRow = new LinearLayout(this); boolean stackEstimate = getResources().getConfiguration().fontScale >= 1.25f || getResources().getConfiguration().screenWidthDp < 370;
         percentRow.setOrientation(stackEstimate ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL); percentRow.setGravity(Gravity.BOTTOM); heroText.addView(percentRow);
@@ -453,6 +475,8 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams latestAt = new LinearLayout.LayoutParams(-1, -2); latestAt.topMargin = dp(8); hero.addView(latestScroll, latestAt);
         LinearLayout.LayoutParams cameraAt = new LinearLayout.LayoutParams(-1, -2); cameraAt.topMargin = dp(12); modes = row(hero);
         ((LinearLayout.LayoutParams)modes.getLayoutParams()).topMargin = dp(14);
+        GradientDrawable modeRail=new GradientDrawable(); modeRail.setCornerRadius(dp(13)); modeRail.setColor(dark ? 0xff101923 : 0xffe9eef4);
+        modes.setBackground(modeRail); modes.setPadding(dp(4),dp(4),dp(4),dp(4));
         rowButton(modes, "Camera", () -> choosePreview(false), false);
         rowButton(modes, "Toolpath", () -> choosePreview(true), false);
         rowButton(modes, "Temps", () -> {
@@ -523,7 +547,7 @@ public final class MainActivity extends Activity {
         // One quiet list for everything around the job, instead of rows of buttons: each row opens a screen or a menu, never
         // sends a printer command. The Camera section's row joins this list (it becomes the tab's section list).
         LinearLayout nav = new LinearLayout(this); nav.setOrientation(LinearLayout.VERTICAL); nav.setPadding(dp(16), dp(4), dp(16), dp(4));
-        GradientDrawable navShape = new GradientDrawable(); navShape.setColor(SURFACE); navShape.setCornerRadius(dp(20)); nav.setBackground(navShape);
+        nav.setBackground(WorkshopUi.panel(this,dark,false));
         LinearLayout.LayoutParams navLayout = new LinearLayout.LayoutParams(-1, -2); navLayout.topMargin = dp(12); currentSection.addView(nav, navLayout); sectionRows[PRINT] = nav;
         printNav = nav;
         navToolpath = navRow(nav, "Live toolpath", "", () -> liveToolpath.performClick());
@@ -569,7 +593,7 @@ public final class MainActivity extends Activity {
         refill = button(canvas, "Automatic refill", this::confirmRefill);
         // Printer: what can be done now and Emergency stop on its front page, then one section per kind of control.
         currentSection = fronts[PRINTER];
-        LinearLayout status = card(null);
+        LinearLayout status = card(null); status.setBackground(WorkshopUi.panel(this,dark,true));
         A11y.heading(label(status, "Printer status", 13, MUTED, true));
         machineState = A11y.heading(label(status, "", 19, INK, true));
         machineJob = label(status, "", 14, INK, false);
@@ -1148,6 +1172,7 @@ public final class MainActivity extends Activity {
                 openSection(phoneSection);
                 printer.selectSliced(file, file.getName());
             });
+            rowSymbol(quickSliceItems,"M3 7 L12 2 L21 7 L12 12 Z M3 12 L12 17 L21 12 M3 17 L12 22 L21 17",TEAL);
         }
         if (recentFiles.size() > 3)
             listRow(quickSliceItems, "Browse all " + recentFiles.size() + " slices", "Choose a file or add it to a project", true,
@@ -1666,7 +1691,7 @@ public final class MainActivity extends Activity {
         Section section = new Section(tab, title, body); sections.add(section);
         if (sectionRows[tab] == null) {
             LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); list.setPadding(dp(16), dp(4), dp(16), dp(4));
-            GradientDrawable shape = new GradientDrawable(); shape.setColor(SURFACE); shape.setCornerRadius(dp(20)); list.setBackground(shape);
+            list.setBackground(WorkshopUi.panel(this,dark,false));
             LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2); layout.topMargin = dp(12); fronts[tab].addView(list, layout); sectionRows[tab] = list;
         }
         LinearLayout list = sectionRows[tab];
@@ -1682,7 +1707,14 @@ public final class MainActivity extends Activity {
         if (data == null || compactDashboard()) return;
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34),dp(34));
         lp.rightMargin = dp(12);
-        row.addView(new SectionIcon(this,data,TEAL,BUTTON),0,lp);
+        int tone;
+        switch(title) {
+            case "Filament": case "Recording & alerts": tone=dark ? 0xffffbf80 : 0xff9a520e; break;
+            case "Appearance": case "Projects": case "Automations & integrations": case "Move & calibrate": tone=dark ? 0xffbcacff : 0xff6446b4; break;
+            case "On this phone": case "Storage & backup": case "Everything the printer reports": tone=dark ? 0xff88c5ff : 0xff2167ad; break;
+            default: tone=TEAL;
+        }
+        row.addView(new SectionIcon(this,data,tone,(tone & 0x00ffffff) | (dark ? 0x20000000 : 0x18000000)),0,lp);
     }
     private void openSection(Section section) {
         if (section == null) return;
@@ -1951,7 +1983,9 @@ public final class MainActivity extends Activity {
         else if (SectionIcon.path(name) != null) { first.setMaxLines(2); first.setEllipsize(android.text.TextUtils.TruncateAt.END); }
         else { first.setSingleLine(true); first.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE); }
         text.addView(first);
-        TextView second = new TextView(this); second.setText(detail); second.setTextSize(12); second.setTextColor(MUTED); text.addView(second);
+        first.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        TextView second = new TextView(this); second.setText(detail); second.setTextSize(12); second.setTextColor(MUTED);
+        second.setPadding(0,dp(2),0,0); text.addView(second);
         if (action != null) { TextView chevron = new TextView(this); chevron.setText("›"); chevron.setTextSize(24); chevron.setTextColor(MUTED); chevron.setPadding(dp(12), 0, 0, 0); row.addView(chevron); row.setOnClickListener(v -> action.run()); }
         row.setFocusable(action != null);
         row.setContentDescription(name + ", " + detail);
@@ -1964,6 +1998,13 @@ public final class MainActivity extends Activity {
         });
         list.addView(row, new LinearLayout.LayoutParams(-1, -2));
         return second;
+    }
+    private void rowSymbol(LinearLayout list,String path,int color) {
+        if (compactDashboard()) return;
+        LinearLayout row=(LinearLayout)list.getChildAt(list.getChildCount()-1);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(30),dp(30));
+        lp.rightMargin=dp(10);
+        row.addView(new SectionIcon(this,path,color,(color & 0xffffff) | 0x1c000000),0,lp);
     }
     private void toggleMore() { setMore(!moreOpen); }
     private void setMore(boolean open) {
@@ -3615,7 +3656,12 @@ public final class MainActivity extends Activity {
                 listRow(entry, title, subtitle, i > 0, () -> historyDetail(historyRow));
                 addAgain(entry, historyRow);
                 historyFilter.add(entry, title + " " + subtitle);
-                if (i < 2) listRow(quickPrinterJobs, title, subtitle, i > 0, () -> historyDetail(historyRow));
+                if (i<2) {
+                    listRow(quickPrinterJobs,title,subtitle,i>0,()->historyDetail(historyRow));
+                    int outcome=historyRow.optInt("task_status",-1);
+                    if (outcome==1) rowSymbol(quickPrinterJobs,"M4 12 L10 18 L20 6",TEAL);
+                    if (outcome==2) rowSymbol(quickPrinterJobs,"M6 6 L18 18 M6 18 L18 6",AMBER);
+                }
             }
             historyFilter.apply();
         }
@@ -3641,7 +3687,7 @@ public final class MainActivity extends Activity {
     /** Fills a watch button with the accent colour, or returns it to the tonal style. */
     private void emphasise(Button button, boolean on) {
         if (!on) { styleButton(button); return; }
-        GradientDrawable shape = new GradientDrawable(); shape.setCornerRadius(dp(24));
+        GradientDrawable shape = new GradientDrawable(); shape.setCornerRadius(dp(WorkshopUi.ACTION_RADIUS));
         shape.setColor(new ColorStateList(new int[][] {new int[] {-android.R.attr.state_enabled}, new int[] {}}, new int[] {BUTTON, TEAL}));
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff), shape, null));
         button.setTextColor(new ColorStateList(new int[][] {new int[] {-android.R.attr.state_enabled}, new int[] {}}, new int[] {MUTED, dark ? 0xff00201c : Color.WHITE}));
@@ -3816,6 +3862,11 @@ public final class MainActivity extends Activity {
         if (Showcase.running()) {   // a video to share: no address, serial or the printer's own name
             name = "Centauri Carbon 2"; model = ready ? StatusPresentation.clean(printer.attributes.optString("machine_model", "Centauri Carbon 2")) : "Centauri Carbon 2";
         }
+        boolean heading = page!=PRINT && !compactDashboard() && getResources().getConfiguration().screenWidthDp>=380;
+        String headingText = FeatureIndex.TABS[page];
+        if (!headingText.contentEquals(pageLabel.getText())) pageLabel.setText(headingText);
+        pageLabel.setVisibility(heading ? View.VISIBLE : View.GONE);
+        title.setTextSize(heading ? 14 : 21); title.setTextColor(heading ? MUTED : INK);
         title.setText(canSwitch ? name + " ▾" : name); title.setClickable(canSwitch);
         title.setContentDescription(canSwitch ? name + ", switch printer" : name); identity.setText(model);
         String reachText = Showcase.running() ? "" : StatusPresentation.reach(ready, ready && printer.pinProbe(), cloud, cloud && printer.cloudOnline != 0, cloudOk,
@@ -3844,7 +3895,7 @@ public final class MainActivity extends Activity {
                 inJobNow && print != null && !resumable ? FinishTimes.left(machine,print) : -1);
         percentText.setText(inJobNow ? percent + "%" : ""); percentText.setContentDescription(percent + " percent complete");
         ((View) percentText.getParent()).setVisibility(inJobNow ? View.VISIBLE : View.GONE);
-        jobBar.setProgress(percent); jobBar.setVisibility(inJobNow ? View.VISIBLE : View.GONE);
+        jobBar.setProgress(percent);
         statsRow.setVisibility(inJobNow && print != null ? View.VISIBLE : View.GONE);
         // The preview is a read, asked once per file; the printer keeps it under the file's name on its own storage.
         String thumbRequest = (cloud ? printer.cloudSerial : ready ? printer.host() : "") + "/" + printFile;
@@ -3852,7 +3903,21 @@ public final class MainActivity extends Activity {
         String thumbData = inJobNow && printer != null ? printer.thumbnails.get("local/" + printFile) : null;
         String thumbKey = thumbData == null ? "" : printFile + "#" + thumbData.hashCode();
         if (!thumbKey.equals(jobThumbKey)) { jobThumbKey = thumbKey; Bitmap picture = thumbData == null ? null : decodeThumbnail(thumbData); jobThumb.setImageBitmap(picture); jobThumb.setTag(picture == null ? null : "shown"); }
-        jobThumb.setVisibility(inJobNow && jobThumb.getTag() != null ? View.VISIBLE : View.GONE);
+        boolean thumbnail = inJobNow && jobThumb.getTag()!=null;
+        jobThumb.setVisibility(thumbnail ? View.VISIBLE : View.GONE);
+        // Never trade the actual job picture or accessible large type for the dial.
+        boolean radial = inJobNow && !thumbnail && getResources().getConfiguration().fontScale<=1.35f
+                && getResources().getConfiguration().screenWidthDp>=330;
+        dialFrame.setVisibility(radial ? View.VISIBLE : View.GONE);
+        percentText.setVisibility(radial ? View.GONE : View.VISIBLE);
+        jobBar.setVisibility(inJobNow && !radial ? View.VISIBLE : View.GONE);
+        if (radial) {
+            dial.show(percent,(!live || resumable) ? AMBER : TEAL);
+            if (!percentText.getText().toString().contentEquals(dialValue.getText())) dialValue.setText(percentText.getText());
+            dialValue.setContentDescription(percentText.getContentDescription());
+        }
+        doneText.setPadding(radial ? 0 : dp(6),dp(5),0,radial ? 0 : dp(8));
+        state.setTextColor(inJobNow && (!live || resumable) ? AMBER : INK);
         if (printing && print != null) {
             long remaining = FinishTimes.left(machine, print);
             int layers = print.optInt("total_layer", 0);
@@ -3899,10 +3964,11 @@ public final class MainActivity extends Activity {
             for (int i = 0; i < 3; i++) {
                 Button b = (Button) modes.getChildAt(i);
                 A11y.tab(b, i == mode);
-                b.setTextColor(i == mode ? (dark ? 0xff00201c : Color.WHITE) : TEAL);
+                b.setTextColor(i==mode ? TEAL : MUTED);
+                b.setTypeface(Typeface.DEFAULT,i==mode ? Typeface.BOLD : Typeface.NORMAL); b.setStateListAnimator(null);
                 GradientDrawable bg = new GradientDrawable();
-                bg.setCornerRadius(dp(12));
-                bg.setColor(i == mode ? TEAL : BUTTON);
+                bg.setCornerRadius(dp(10));
+                bg.setColor(i==mode ? (dark ? 0xff243649 : Color.WHITE) : Color.TRANSPARENT);
                 b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33000000), bg, null));
             }
         }
@@ -4984,7 +5050,7 @@ public final class MainActivity extends Activity {
     }
     private LinearLayout card(String title) {
         LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        GradientDrawable background = new GradientDrawable(); background.setColor(SURFACE); background.setCornerRadius(dp(20)); card.setBackground(background);
+        card.setBackground(WorkshopUi.panel(this,dark,false));
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2); layout.topMargin = dp(12); (currentSection == null ? content : currentSection).addView(card, layout);
         if (title != null) A11y.heading(label(card, title, 17, INK, true));
         return card;
@@ -4997,7 +5063,7 @@ public final class MainActivity extends Activity {
         Button button = new A11y.DimButton(this); button.setText(text); styleButton(button);
         if (primary) {
             // Disabled primary buttons fall back to the tonal colors so they do not look tappable.
-            GradientDrawable shape = new GradientDrawable(); shape.setCornerRadius(dp(24));
+            GradientDrawable shape = new GradientDrawable(); shape.setCornerRadius(dp(WorkshopUi.ACTION_RADIUS));
             shape.setColor(new ColorStateList(new int[][] {new int[] {-android.R.attr.state_enabled}, new int[] {}}, new int[] {BUTTON, TEAL}));
             button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff), shape, null));
             button.setTextColor(new ColorStateList(new int[][] {new int[] {-android.R.attr.state_enabled}, new int[] {}}, new int[] {MUTED, dark ? 0xff00201c : Color.WHITE}));
@@ -5081,7 +5147,14 @@ public final class MainActivity extends Activity {
         LinearLayout tile = new LinearLayout(this); tile.setOrientation(LinearLayout.VERTICAL); tile.setPadding(dp(12), dp(10), dp(12), dp(10));
         GradientDrawable background = new GradientDrawable(); background.setColor(SURFACE); background.setCornerRadius(dp(16)); tile.setBackground(background);
         TextView name = new TextView(this); name.setText(caption); name.setTextSize(12); name.setTextColor(MUTED); tile.addView(name);
-        TextView value = new TextView(this); value.setText("—"); value.setTextSize(20); value.setTextColor(INK); value.setTypeface(Typeface.DEFAULT, Typeface.BOLD); tile.addView(value);
+        if (row==tilesRow || row==machineTiles) {
+            int color = caption.equals("Nozzle") ? (dark?0xffffb975:0xffab5406) :
+                caption.equals("Bed") ? (dark?0xff88c5ff:0xff2563a7) : (dark?0xffbcacff:0xff7048bf);
+            GradientDrawable mark=new GradientDrawable(); mark.setColor(color); mark.setShape(GradientDrawable.OVAL);
+            mark.setBounds(0,0,dp(6),dp(6)); name.setCompoundDrawablesRelative(mark,null,null,null);
+            name.setCompoundDrawablePadding(dp(5));
+        }
+        TextView value = new TextView(this); value.setText("—"); value.setTextSize(20); value.setTextColor(INK); value.setTypeface(Typeface.DEFAULT, Typeface.BOLD); value.setFontFeatureSettings("tnum"); value.setPadding(0,dp(3),0,0); tile.addView(value);
         tile.setFocusable(true); name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         boolean stacked = row.getOrientation() == LinearLayout.VERTICAL; // at large font sizes the tiles stack instead of breaking words
         LinearLayout.LayoutParams layout = stacked ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -1, 1);   // side by side: all as tall as the tallest
@@ -5121,8 +5194,8 @@ public final class MainActivity extends Activity {
     }
     private ColorStateList tint(int color) { return new ColorStateList(new int[][] {new int[] {-android.R.attr.state_enabled}, new int[] {}}, new int[] {MUTED, color}); }
     private void styleButton(Button button) {
-        button.setAllCaps(false); button.setTextColor(tint(TEAL)); button.setMinHeight(dp(48));
-        GradientDrawable shape = new GradientDrawable(); shape.setColor(BUTTON); shape.setCornerRadius(dp(24));
+        button.setAllCaps(false); button.setTextColor(tint(INK)); button.setMinHeight(dp(48)); button.setStateListAnimator(null);
+        GradientDrawable shape = new GradientDrawable(); shape.setColor(BUTTON); shape.setCornerRadius(dp(WorkshopUi.ACTION_RADIUS));
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(dark ? 0x4463d5c7 : 0x33006b65), shape, null));
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2); layout.topMargin = dp(6); button.setLayoutParams(layout); button.setPadding(dp(10), dp(8), dp(10), dp(8));
     }

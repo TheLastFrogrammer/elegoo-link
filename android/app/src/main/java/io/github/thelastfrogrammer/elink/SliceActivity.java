@@ -158,7 +158,7 @@ public final class SliceActivity extends Activity {
         super.onCreate(saved);
         sweepOldInputs(getCacheDir());
         ink = dark ? 0xffe6eef1 : 0xff17252c; muted = dark ? 0xff9fb3bb : 0xff5a6d76; teal = dark ? 0xff5fd4c4 : 0xff00796b;
-        background = dark ? 0xff0e1417 : 0xfff2f5f6; surface = dark ? 0xff182227 : Color.WHITE; buttonColor = dark ? 0xff21343a : 0xffe2efed;
+        background = dark ? WorkshopUi.NIGHT : WorkshopUi.DAY; surface = dark ? WorkshopUi.PANEL : Color.WHITE; buttonColor = dark ? WorkshopUi.RAISED : WorkshopUi.PALE;
         error = dark ? 0xffffb4ab : 0xffba1a1a;
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(background); root.setFitsSystemWindows(true);
         scroll = new ScrollView(this); scroll.setBackgroundColor(background);
@@ -2185,7 +2185,7 @@ public final class SliceActivity extends Activity {
     }
     private LinearLayout card(String title) {
         LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        GradientDrawable shape = new GradientDrawable(); shape.setColor(surface); shape.setCornerRadius(dp(20)); card.setBackground(shape);
+        card.setBackground(WorkshopUi.panel(this,dark,false));
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2); layout.topMargin = dp(16); content.addView(card, layout);
         if (title != null) A11y.heading(label(card, title, 17, ink, true));
         return card;
@@ -2230,7 +2230,7 @@ public final class SliceActivity extends Activity {
     /** Filled teal (primary) or the soft secondary look, in place: the button keeps its text, listener and place. */
     private void restyle(Button button, boolean primary) {
         ColorStateList disabledAware = new ColorStateList(new int[][] {new int[] {-android.R.attr.state_enabled}, new int[] {}}, new int[] {muted, primary ? (dark ? 0xff00201c : Color.WHITE) : teal});
-        GradientDrawable shape = new GradientDrawable(); shape.setCornerRadius(dp(24));
+        GradientDrawable shape = new GradientDrawable(); shape.setCornerRadius(dp(WorkshopUi.ACTION_RADIUS));
         shape.setColor(primary ? new ColorStateList(new int[][] {new int[] {-android.R.attr.state_enabled}, new int[] {}}, new int[] {buttonColor, teal}) : ColorStateList.valueOf(buttonColor));
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(dark ? 0x4463d5c7 : 0x33006b65), shape, null));
         button.setTextColor(disabledAware);

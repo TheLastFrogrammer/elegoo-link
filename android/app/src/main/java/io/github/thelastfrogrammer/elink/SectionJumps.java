@@ -23,7 +23,7 @@ final class SectionJumps extends HorizontalScrollView {
         accent = dark ? 0xff5fd4c4 : 0xff00796b;
         normal = dark ? 0xffe6eef1 : 0xff17252c;
         selectedText = dark ? 0xff00201c : Color.WHITE;
-        setBackgroundColor(dark ? 0xff182227 : Color.WHITE);
+        setBackgroundColor(dark ? WorkshopUi.PANEL : Color.WHITE);
         setHorizontalScrollBarEnabled(false);
         setHorizontalFadingEdgeEnabled(true);
         setFadingEdgeLength(dp(12));

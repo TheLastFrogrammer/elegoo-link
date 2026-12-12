@@ -363,6 +363,32 @@ public class FailureHistoryScreensTest {
         r.activity.finish();
     }
 
+    @Test public void progressTracksTheJobAndYieldsToActualThumbnails() throws Exception {
+        Rig r=rig("dark",2);
+        tab(r.activity,0);
+        for (int value:new int[]{0,41,100}) {
+            r.service.cloudStatus.getJSONObject("machine_status").put("progress",value);
+            render(r.activity);
+            assertEquals(View.VISIBLE,item(r.activity,"dialFrame").getVisibility());
+            assertEquals(value+"%",((TextView)item(r.activity,"dialValue")).getText().toString());
+            assertEquals(View.GONE,item(r.activity,"jobBar").getVisibility());
+        }
+        Bitmap example=Bitmap.createBitmap(24,24,Bitmap.Config.ARGB_8888);
+        example.eraseColor(0xffab5800);
+        java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+        example.compress(Bitmap.CompressFormat.PNG,100,bytes);
+        r.service.thumbnails.put("local/Benchy.gcode",android.util.Base64.encodeToString(bytes.toByteArray(),android.util.Base64.NO_WRAP));
+        render(r.activity);
+        assertEquals(View.VISIBLE,item(r.activity,"jobThumb").getVisibility());
+        assertEquals(View.GONE,item(r.activity,"dialFrame").getVisibility());
+        assertEquals(View.VISIBLE,item(r.activity,"jobBar").getVisibility());
+        r.service.cloudStatus=status(1); render(r.activity);
+        assertEquals(View.GONE,item(r.activity,"dialFrame").getVisibility());
+        assertEquals(View.GONE,item(r.activity,"jobBar").getVisibility());
+        assertEquals(View.GONE,item(r.activity,"jobThumb").getVisibility());
+        r.activity.finish();
+    }
+
     @Test public void printActionsStayAboveMediaAndStaleStatusDropsTheFinishTime() throws Exception {
         Rig rig = rig("dark", 2);
         rig.service.cloudStatus.put("led", new JSONObject().put("status", 1));
