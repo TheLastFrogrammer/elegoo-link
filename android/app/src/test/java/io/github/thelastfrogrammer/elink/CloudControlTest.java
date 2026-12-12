@@ -51,6 +51,55 @@ public class CloudControlTest {
     }
     private static String[] take(FakeLink link) throws InterruptedException { String[] value = link.published.poll(5, TimeUnit.SECONDS); assertNotNull("Expected a publish", value); return value; }
 
+    @Test public void connectOnlyNeverPublishesAndReusesHealthySession() throws Exception {
+        CloudControl c=control(3000,60000);
+        BlockingQueue<String> result=new LinkedBlockingQueue<>();
+        for (int i=0;i<2;i++) {
+            c.connectOnly(result::add);
+            assertEquals("",result.poll(5,TimeUnit.SECONDS));
+            assertTrue(c.connected());
+        }
+        assertEquals(1,links.size());
+        assertEquals(2,links.get(0).calls.size());
+        assertTrue(links.get(0).published.isEmpty());
+        assertEquals(0,c.outstanding());
+        links.get(0).disconnected=CloudControl.CONTROL_DISCONNECTED;
+        c.connectOnly(result::add);
+        assertEquals("",result.poll(5,TimeUnit.SECONDS));
+        assertTrue(links.get(0).closed);
+        assertEquals(2,links.size());
+        assertTrue(links.get(1).published.isEmpty());
+        assertEquals("",c.endedReason());
+    }
+
+    @Test public void connectOnlyAfterUnconfirmedPauseDoesNotReplay() throws Exception {
+        CloudControl c=control(5000,60000);
+        BlockingQueue<String> result=new LinkedBlockingQueue<>();
+        c.connectOnly(result::add);
+        assertEquals("",result.poll(5,TimeUnit.SECONDS));
+        FakeLink failed=links.get(0);
+        failed.failPublish=true;
+        Replies reply=new Replies();
+        c.send("SN818",Cc2Codec.request(0,Cc2Codec.PAUSE),reply);
+        assertTrue(reply.take().contains(CloudControl.OUTCOME_UNKNOWN));
+        c.connectOnly(result::add);
+        assertEquals("",result.poll(5,TimeUnit.SECONDS));
+        assertEquals(1,failed.publishedAt.size());
+        assertTrue(links.get(1).publishedAt.isEmpty());
+        assertEquals(0,c.outstanding());
+    }
+
+    @Test public void connectOnlyReportsLoginFailureAndClosesLink() throws Exception {
+        FakeLink refused=new FakeLink(); refused.failLogin=true;
+        CloudControl c=new CloudControl(()->new CloudApi.AgoraCredential("id","rtm","token"),()->refused,worker);
+        BlockingQueue<String> result=new LinkedBlockingQueue<>();
+        c.connectOnly(result::add);
+        assertTrue(result.poll(5,TimeUnit.SECONDS).contains("LOGIN_REJECTED"));
+        assertTrue(refused.closed);
+        assertFalse(c.connected());
+        assertTrue(refused.publishedAt.isEmpty());
+    }
+
     @Test public void pauseGoesToTheUserChannelAndTheMatchingReplyAcknowledges() throws Exception {
         CloudControl control = control(5000, 60000); Replies replies = new Replies();
         control.send("SN818", Cc2Codec.request(99, Cc2Codec.PAUSE), replies);

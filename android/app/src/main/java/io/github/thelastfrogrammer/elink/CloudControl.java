@@ -297,6 +297,19 @@ public final class CloudControl implements AutoCloseable {
         synchronized (this) { link = created; userId = credential.userId; ended = ""; }
     }
 
+    /** Open the reply channel only. Never publish, replay, extend a listen window or clear its counts. */
+    void connectOnly(java.util.function.Consumer<String> result) {
+        worker.execute(() -> {
+            String problem = "";
+            try { ensureConnected(); scheduleIdleClose(); }
+            catch (IOException | RuntimeException error) {
+                problem = failureMessage(error);
+                synchronized (this) { ended = problem; }
+            }
+            result.accept(problem);
+        });
+    }
+
     private volatile long listenUntil;
     /** Connects and stays connected for `ms` only listening (nothing is sent), to hear what the printer reports unasked; `result` gets "" or why not. */
     public void listen(long ms, java.util.function.Consumer<String> result) {

@@ -159,6 +159,33 @@ public class ScreenshotTest {
                 File file = new File(out, prefix + names[i] + "-" + theme + ".png"); file.getParentFile().mkdirs();
                 try (FileOutputStream stream = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream); }
             }
+            page.invoke(activity,0);
+            service.feedback="";
+            render.invoke(activity);
+            View screen=activity.getWindow().getDecorView();
+            android.widget.ScrollView scrolling=(android.widget.ScrollView)fieldOf(activity,"mainScroll");
+            scrolling.scrollTo(0,0);
+            draw(screen,width,height,new File(out,prefix+"live-"+theme+".png"));
+            int[] before=new int[2],after=new int[2];
+            ((View)fieldOf(activity,"stop")).getLocationInWindow(before);
+            service.feedback="Pause · "+CloudControl.CONTROL_DISCONNECTED+" "+CloudControl.OUTCOME_UNKNOWN;
+            render.invoke(activity);
+            draw(screen,width,height,new File(out,prefix+"uncertain-"+theme+".png"));
+            ((View)fieldOf(activity,"stop")).getLocationInWindow(after);
+            org.junit.Assert.assertArrayEquals(before,after);
+            service.trayReadResult(false,"No reply");
+            Field api=PrinterService.class.getDeclaredField("cloudApi"); api.setAccessible(true);
+            Object oldApi=api.get(service);
+            api.set(service,new CloudApi(false,new CloudLogin.Account("id","test","test","test",0,0),"test",null));
+            ((View)fieldOf(activity,"summary")).performClick();
+            android.app.AlertDialog panel=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            View sheet=panel.getWindow().getDecorView();
+            draw(sheet,width,height,new File(out,prefix+"connection-"+theme+".png"));
+            service.cloudOnline=0;
+            render.invoke(activity);
+            draw(sheet,width,height,new File(out,prefix+"offline-"+theme+".png"));
+            panel.dismiss(); service.cloudOnline=1; api.set(service,oldApi);
+            service.trayReadResult(true,"");
             detailShots(activity,service,out,prefix,theme,width,height);
         }
     }

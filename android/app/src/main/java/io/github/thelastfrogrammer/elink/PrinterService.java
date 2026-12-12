@@ -246,6 +246,62 @@ public final class PrinterService extends Service {
     /** A cloud command is waiting for its reply or for its turn to be sent (derived from CloudControl, so it cannot drift). */
     public boolean cloudCommandBusy() { CloudControl control = cloudControl; return control != null && control.outstanding() > 0; }
     boolean cloudCommandLinkDropped() { CloudControl control = cloudControl; return control != null && !control.endedReason().isEmpty(); }
+    boolean checkingControls;
+    String controlCheckError = "";
+    boolean controlConnected() { return cloudControl != null && cloudControl.connected(); }
+    boolean canCheckControls() {
+        return !destroyed && viaCloud() && !checkingControls && !cloudCommandBusy() && !uploading()
+            && CloudConsent.given(workshop()) && cloudApi != null;
+    }
+    void checkControls() {
+        if (!canCheckControls()) return;
+        ensureCloudControl();
+        CloudControl channel = cloudControl;
+        String serial = cloudSerial;
+        CloudApi account = cloudApi;
+        checkingControls = true;
+        controlCheckError = "";
+        channel.connectOnly(problem -> main.post(() -> {
+            if (destroyed || cloudControl != channel) return;
+            checkingControls = false;
+            if (account == cloudApi && serial.equals(cloudSerial) && usingCloud()) {
+                controlCheckError = problem;
+                if (problem.isEmpty() && channel.connected()) {
+                    trayRetryAt = SystemClock.elapsedRealtime() + 30_000L;
+                    if (CloudControl.CONTROL_DISCONNECTED.equals(feedback)) feedback = "";
+                }
+                Diagnostics.note(Diagnostics.COMMANDS, problem.isEmpty() ? "Control channel opened without a command"
+                        : "Control channel check failed: " + Diagnostics.scrub(problem));
+            }
+            changed();
+        }));
+        changed();
+    }
+    int trayFailures;
+    private long trayRetryAt;
+    static long retryTraysAfter(int failures) {
+        return failures <= 0 ? 0 : Math.min(300_000L,60_000L << Math.min(3,failures-1));
+    }
+    boolean autoTraysAllowed() {
+        return ready() || (viaCloud() && !checkingControls && !cloudCommandBusy() && !uploading()
+            && SystemClock.elapsedRealtime() >= trayRetryAt && CloudConsent.given(workshop())
+            && (cloudControl == null || cloudControl.endedReason().isEmpty()
+                || CloudControl.CONTROL_DISCONNECTED.equals(cloudControl.endedReason())));
+    }
+    void autoTrays() {
+        if (!autoTraysAllowed()) return;
+        if (ready()) { session.refresh(); return; }
+        try { cloudCommand(Cc2Codec.request(0,Cc2Codec.CANVAS),true); }
+        catch (Exception invalid) { Diagnostics.note(Diagnostics.CONNECTION,"Could not prepare automatic tray refresh"); }
+    }
+    /** A background tray read must not overwrite the outcome of a user's command. */
+    void trayReadResult(boolean ok, String reason) {
+        if (ok) { trayFailures = 0; trayRetryAt = 0; return; }
+        trayFailures = Math.min(4,trayFailures+1);
+        long delay = retryTraysAfter(trayFailures);
+        trayRetryAt = SystemClock.elapsedRealtime()+delay;
+        Diagnostics.note(Diagnostics.CONNECTION,"Tray read failed, retry in " + delay/1000 + " s. " + Diagnostics.scrub(reason));
+    }
     private final Runnable cloudPoll = new Runnable() { public void run() { pollCloud(); } };
     private final Runnable freshness = new Runnable() {
         public void run() { if (destroyed) return; checkRoute(); if (!fresh()) alerts.disconnected(); changed(); if (foreground) updateNotification(false); main.postDelayed(this, 2000); }
@@ -1720,6 +1776,7 @@ public final class PrinterService extends Service {
         if (!wanted) { fileJobs.clear(); resetData(); }
         // A new sign-in or printer: answers still on their way from the old one are dropped (they check cloudApi), its
         // command channel is closed, and nothing it reported counts as fresh any more.
+        checkingControls = false; controlCheckError = ""; trayFailures = 0; trayRetryAt = 0;
         cloudApi = null;
         stopLive(); cloudBedMesh.reset(); leaveCloudPictures();
         nativeNextAt = 0; nativeEmpty = 0; nativeWorked = false;
@@ -1852,7 +1909,7 @@ public final class PrinterService extends Service {
                     boolean same = found.serial.equals(cloudSerial);
                     cloudName = found.name; cloudModel = found.model; cloudSerial = found.serial;
                     int onlineBefore = cloudOnline;
-                    if (!same) { cloudStatus = new JSONObject(); cloudCheckedAt = cloudAckAt = 0; cloudReportedAt = 0; cloudOnlineSignal = false; cloudBedMesh.reset(); cloudFields.reset(); }   // another printer: nothing live to keep
+                    if (!same) { trayFailures = 0; trayRetryAt = 0; controlCheckError = ""; cloudStatus = new JSONObject(); cloudCheckedAt = cloudAckAt = 0; cloudReportedAt = 0; cloudOnlineSignal = false; cloudBedMesh.reset(); cloudFields.reset(); }   // another printer: nothing live to keep
                     if (reported != null && reported.reportedAt > 0) cloudReportedAt = Math.max(cloudReportedAt, CloudApi.seconds(reported.reportedAt) * 1000);
                     boolean live = same && cloudLiveOn;
                     cloudOnline = polledOnline(reportedOnline, same ? cloudOnline : -1, cloudReportedAt, System.currentTimeMillis(), live);
@@ -2059,7 +2116,11 @@ public final class PrinterService extends Service {
     }
     static final long CAMERA_ASK_GAP_MS = 30_000, CAMERA_ASK_WAIT_MS = 8_000;
     private long cameraAskedAt;
-    public void cloudCommand(JSONObject request) {
+    static boolean uncertainOutcome(String text) {
+        return text != null && (text.contains(CloudControl.OUTCOME_UNKNOWN) || text.contains("No reply through the cloud") || text.contains(COMMAND_UNKNOWN));
+    }
+    public void cloudCommand(JSONObject request) { cloudCommand(request,false); }
+    private void cloudCommand(JSONObject request, boolean automaticTray) {
         int method = request.optInt("method", -1);
         boolean query = Cc2Codec.isQuery(method) || method == Cc2Codec.CANVAS;
         CloudApi api = cloudApi;
@@ -2078,10 +2139,16 @@ public final class PrinterService extends Service {
             public void done(boolean acknowledged, String text, JSONObject result) {
                 main.post(() -> {
                     if (destroyed || cloudApi != api || !targetSerial.equals(cloudSerial)) return;
+                    if (method == Cc2Codec.CANVAS) {
+                        boolean ok = acknowledged && result.optJSONObject("canvas_info") != null;
+                        trayReadResult(ok,acknowledged ? "No tray data" : text);
+                        if (automaticTray && !ok) { queryBusy.remove(method); changed(); return; }
+                    }
                     if (query) { if (acknowledged) handleQuery(method, params, result); else handleQueryError(method, text); changed(); return; }
                     Diagnostics.note(Diagnostics.COMMANDS, "Elegoo cloud: " + Cc2Codec.name(method) + (acknowledged ? " acknowledged" : " not acknowledged") + ": " + Diagnostics.scrub(text));
                     if (acknowledged) cloudAckAt = System.currentTimeMillis();
-                    feedback = text; changed();
+                    feedback = !acknowledged && uncertainOutcome(text) ? Cc2Codec.name(method) + " · " + text : text;
+                    changed();
                     if (method == Cc2Codec.DELETE && acknowledged) handleQuery(method, params, result);
                     // Refresh status once the acknowledgement has settled so the result shows; nothing is retried.
                     main.removeCallbacks(cloudPoll); main.postDelayed(cloudPoll, acknowledged ? CLOUD_ACK_SETTLE_MS + 500 : 2000);

@@ -295,6 +295,43 @@ public class FailureHistoryScreensTest {
         r.activity.finish();
     }
 
+    @Test public void failedAutomaticReadsBackOffAndPreserveAnUnknownCommand() throws Exception {
+        Rig r=rig("dark",2);
+        String notice="Pause · "+CloudControl.CONTROL_DISCONNECTED+" "+CloudControl.OUTCOME_UNKNOWN;
+        r.service.feedback=notice;
+        assertArrayEquals(new long[]{60000,120000,240000,300000,300000},
+                new long[]{PrinterService.retryTraysAfter(1),PrinterService.retryTraysAfter(2),
+                PrinterService.retryTraysAfter(3),PrinterService.retryTraysAfter(4),PrinterService.retryTraysAfter(99)});
+        r.service.trayReadResult(false,"Disconnected");
+        assertFalse(r.service.autoTraysAllowed());
+        assertEquals(notice,r.service.feedback);
+        r.service.trayReadResult(true,"");
+        assertTrue(r.service.autoTraysAllowed());
+        r.service.cloudOnline=0;
+        assertFalse(r.service.autoTraysAllowed());
+        assertFalse(r.service.canCheckControls());
+        r.activity.finish();
+    }
+
+    @Test public void connectionSheetSeparatesStatusAndControlsAndGuardsPrinterSwitch() throws Exception {
+        Rig r=rig("light",2);
+        r.service.feedback="Pause · "+CloudControl.CONTROL_DISCONNECTED+" "+CloudControl.OUTCOME_UNKNOWN;
+        render(r.activity);
+        item(r.activity,"summary").performClick();
+        AlertDialog panel=ShadowAlertDialog.getLatestAlertDialog();
+        View view=panel.getWindow().getDecorView();
+        assertTrue(hasText(view,"Printer status"));
+        assertTrue(hasText(view,"On standby"));
+        assertTrue(hasText(view,"Pause unconfirmed"));
+        assertFalse(hasText(view,"RTM"));
+        r.service.cloudOnline=0; render(r.activity);
+        assertTrue(hasText(view,"Offline"));
+        assertFalse(buttons(view,"Waiting for fresh status").get(0).isEnabled());
+        r.service.cloudSerial="OTHER"; render(r.activity);
+        assertFalse(panel.isShowing());
+        r.activity.finish();
+    }
+
     @Test public void routineFeedbackStaysOnItsTabAndUnknownCommandsRemainVisible() throws Exception {
         Rig r = rig("dark", 2);
         tab(r.activity, 0); r.service.feedback = "Ordinary receipt"; render(r.activity);

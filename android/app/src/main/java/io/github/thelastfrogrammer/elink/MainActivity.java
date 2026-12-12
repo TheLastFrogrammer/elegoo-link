@@ -229,13 +229,16 @@ public final class MainActivity extends Activity {
         find.setOnLongClickListener(v -> { featureDialog(true); return true; });
         header.addView(find, new LinearLayout.LayoutParams(dp(48), dp(48)));
         title.setOnClickListener(v -> switchPrinter()); A11y.clickLabel(title, "Switch printer");
+        summary.setOnClickListener(v -> connectionDetails());
+        summary.setGravity(Gravity.CENTER);
+        summary.setMinHeight(dp(48));
+        A11y.clickLabel(summary,"Show connection details");
         buildRunningStrip(bar);
         identity = label(bar, "Centauri Carbon 2", 12, MUTED, false); identity.setSingleLine(true); identity.setEllipsize(android.text.TextUtils.TruncateAt.END);
         reach = label(bar, "", 12, MUTED, false); reach.setVisibility(View.GONE); reach.setSingleLine(true); reach.setEllipsize(android.text.TextUtils.TruncateAt.END);
         for (TextView line : new TextView[] {identity, reach}) {
             line.setPadding(0, 0, dp(10), 0);
-            line.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(title.getText().toString().replace(" ▾", ""))
-                .setMessage(identity.getText() + (reach.getText().length() == 0 ? "" : "\n\n" + reach.getText())).setPositiveButton("Close", null).show());
+            line.setOnClickListener(v -> connectionDetails());
             A11y.clickLabel(line, "Show the printer's details");
         }
         // Results of actions show here, on every tab, until tapped away or replaced.
@@ -260,7 +263,7 @@ public final class MainActivity extends Activity {
                 android.widget.Toast.makeText(this, "Checking status only. No command repeated.", android.widget.Toast.LENGTH_SHORT).show();
             }
         }, false).setContentDescription("Refresh printer status without repeating the command");
-        rowButton(commandHelp, largeText ? "Log" : "Command log", this::commandLog, false).setContentDescription("Open command log");
+        rowButton(commandHelp, "Connection", this::connectionDetails, false).setContentDescription("Check controls or open the command log");
         if (getResources().getConfiguration().fontScale <= 1.6f) pairActions(commandHelp);
         commandHelp.setVisibility(View.GONE);
         // Bottom navigation.
@@ -436,6 +439,9 @@ public final class MainActivity extends Activity {
             if (getResources().getConfiguration().fontScale <= 1.6f) pairActions(printRow);
         }
         printLight = rowButton(compact ? row(hero) : printRow, "Light on", () -> light(!lightIsOn), false); printLight.setVisibility(View.GONE);
+        jobNotices = new LinearLayout(this);
+        jobNotices.setOrientation(LinearLayout.VERTICAL);
+        hero.addView(jobNotices,new LinearLayout.LayoutParams(-1,-2));
         faults = A11y.assertive(label(hero, "", 14, ERROR, true));
         meshProgress = button(hero, "View bed mesh", () -> startActivity(new Intent(this, BedMeshActivity.class)));
         meshProgress.setVisibility(View.GONE);
@@ -1002,7 +1008,83 @@ public final class MainActivity extends Activity {
     private TextView machineState, machineJob, machineBed, machineNozzle, machineChamber, printerJobsEmpty;
     private JobFilter fileFilter, historyFilter;
     private Button cameraRecovery;
-    private LinearLayout commandHelp;
+    private LinearLayout commandHelp, jobNotices;
+    private AlertDialog linkPanel;
+    private Runnable updateLinkPanel;
+
+    /** Independent status, command and video paths. Opening this view never acquires a control session. */
+    private void connectionDetails() {
+        if (linkPanel != null || isFinishing() || isDestroyed()) return;
+        if (!viaCloud()) {
+            new AlertDialog.Builder(this).setTitle(title.getText().toString().replace(" ▾", ""))
+                .setMessage(identity.getText() + "\n\n" + reach.getText())
+                .setNeutralButton("Settings",(d,w)->openSettings(null)).setPositiveButton("Close", null).show();
+            return;
+        }
+        String target = printer.cloudSerial;
+        LinearLayout body = new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(18),dp(14),dp(18),dp(16)); body.setBackgroundColor(BACKGROUND);
+        ScrollView panel = new ScrollView(this); panel.addView(body);
+        label(body,"Connection",20,INK,true);
+        label(body,title.getText().toString().replace(" ▾","") + " · " + identity.getText(),12,MUTED,false);
+        subheading(body,"Printer status");
+        TextView statusLine = label(body,"",14,MUTED,false);
+        button(body,"Refresh status",()-> {
+            if (viaCloud() && target.equals(printer.cloudSerial)) printer.cloudVisible(true);
+        });
+        subheading(body,"Cloud controls");
+        TextView route = label(body,"",14,INK,false);
+        A11y.polite(route);
+        TextView outcome = label(body,"",14,AMBER,true);
+        Button checkLink = button(body,"Connect controls",()->cloudGate(true,()->{
+            if (viaCloud() && target.equals(printer.cloudSerial)) printer.checkControls();
+        }));
+        label(body,"Connecting sends no printer commands. It may sign out ElegooSlicer.",12,MUTED,false);
+        subheading(body,"Camera");
+        TextView video = label(body,"",14,MUTED,false);
+        TextView traysLine = label(body,"",13,AMBER,false);
+        button(body,"Command log",()->{ linkPanel.dismiss(); commandLog(); });
+        button(body,"Close",()->linkPanel.dismiss());
+        linkPanel = new AlertDialog.Builder(this).setView(panel).create();
+        linkPanel.setOnDismissListener(d->{linkPanel=null; updateLinkPanel=null;});
+        updateLinkPanel = () -> {
+            if (!viaCloud() || !target.equals(printer.cloudSerial)) { linkPanel.dismiss(); return; }
+            boolean fresh = printer.cloudFresh(), online = printer.cloudOnline==1;
+            long now = System.currentTimeMillis();
+            String age = printer.cloudReportedAt>0 ? "Last report " + StatusPresentation.age(printer.cloudReportedAt,now)
+                : printer.cloudCheckedAt>0 ? "Last check " + StatusPresentation.age(printer.cloudCheckedAt,now) : "Waiting for first report";
+            statusLine.setText((printer.cloudOnline==0 ? "Offline" : printer.cloudSettling() ? "Updating" : !fresh ? "Out of date"
+                : printer.cloudLiveOn ? "Live updates" : "Periodic checks") + " · " + age);
+            statusLine.setTextColor(fresh ? TEAL : AMBER);
+            boolean connected = printer.controlConnected(), dropped = printer.cloudCommandLinkDropped();
+            String state = printer.checkingControls ? "Connecting…" : printer.cloudCommandBusy() ? "Waiting for a reply"
+                : connected ? "Connected · closes after two idle minutes" : !printer.controlCheckError.isEmpty() ? "Could not connect. See the command log."
+                : dropped ? "Disconnected" : "On standby · connects when needed";
+            if (!state.contentEquals(route.getText())) route.setText(state);
+            route.setTextColor(connected ? TEAL : dropped ? AMBER : INK);
+            boolean unknown = PrinterService.uncertainOutcome(printer.feedback);
+            outcome.setVisibility(unknown ? View.VISIBLE : View.GONE);
+            if (unknown) outcome.setText(outcomeLabel(printer.feedback));
+            checkLink.setVisibility(connected && !printer.checkingControls ? View.GONE : View.VISIBLE);
+            checkLink.setEnabled(fresh && (printer.canCheckControls() || !CloudConsent.given(settings)));
+            checkLink.setText(printer.checkingControls ? "Connecting…" : !online || !fresh ? "Waiting for fresh status"
+                    : dropped ? "Reconnect controls" : "Connect controls");
+            int missed = CloudVideo.emptyStreak(target);
+            video.setText(extraFeed != null ? "Additional camera selected" : cameraPlayer != null ? "Local camera selected"
+                    : cloudVideo != null ? (cloudVideo.playing() ? "Cloud video playing" : "Connecting to video…")
+                    : missed>0 ? "No picture on " + missed + (missed==1 ? " attempt." : " attempts.") + " Try Watch camera on Print."
+                    : "Off · open Watch camera on Print");
+            traysLine.setVisibility(printer.trayFailures>0 && !printer.canvasFresh() ? View.VISIBLE : View.GONE);
+            traysLine.setText("Tray update unavailable. Refresh in Printer › Filament.");
+        };
+        updateLinkPanel.run();
+        linkPanel.show();
+    }
+    static String outcomeLabel(String text) {
+        int end = text.indexOf(" · ");
+        String action = end>0 && end<35 ? text.substring(0,end) : "Command";
+        return action + " unconfirmed. Check printer status before trying again. Nothing was repeated.";
+    }
     private String lastNotice = "";
     private int noticeTab;
     private List<File> recentFiles = Collections.emptyList();
@@ -3400,9 +3482,9 @@ public final class MainActivity extends Activity {
     /** On the Print tab, ask for the CANVAS trays when they are missing or out of date: a read, at most every 30 seconds. */
     private long traysAskedAt;
     private void autoLoadTrays() {
-        if (page != PRINT || printer == null || printer.canvasFresh() || !(printer.ready() || printer.usingCloud() && settings.getBoolean("cloudControlUnderstood", false))) return;
+        if (page != PRINT || linkPanel != null || printer == null || printer.canvasFresh() || !printer.autoTraysAllowed()) return;
         long now = System.currentTimeMillis(); if (now - traysAskedAt < 30_000) return;
-        traysAskedAt = now; printer.refreshTrays();
+        traysAskedAt = now; printer.autoTrays();
     }
     /** On the History tab, ask for the print history and storage once when there are none: reads, at most once a minute. */
     private long historyAutoAt;
@@ -3554,7 +3636,7 @@ public final class MainActivity extends Activity {
         if (connect == null || isDestroyed()) return;
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) { main.post(this::render); return; }   // views change on the screen thread only
         long renderStart = android.os.SystemClock.elapsedRealtime();
-        try { renderNow(); } finally {
+        try { renderNow(); if (updateLinkPanel != null) updateLinkPanel.run(); } finally {
             long took = android.os.SystemClock.elapsedRealtime() - renderStart;
             if (took > 300 && renderStart - slowRenderNotedAt > 30_000) { slowRenderNotedAt = renderStart; Diagnostics.note(MainThreadWatch.AREA, "updating the screen took " + took + " ms (tab " + page + ")"); }
         }
@@ -3582,13 +3664,13 @@ public final class MainActivity extends Activity {
         if ((ready || cloudFresh) && !settings.getBoolean("everConnected", false)) settings.edit().putBoolean("everConnected", true).apply();
         boolean firstRun = !settings.getBoolean("everConnected", false) && !settings.getBoolean("everSliced", false);
         getStarted.setVisibility(firstRun ? View.VISIBLE : View.GONE);
-        block = ControlState.block(ready, fresh, ready && printer.pinProbe(), connecting, cloud, cloudFresh, cloud && printer.cloudOnline == 0, cloudOk, cloud && printer.cloudCommandBusy());
+        block = ControlState.block(ready, fresh, ready && printer.pinProbe(), connecting, cloud, cloudFresh, cloud && printer.cloudOnline == 0, cloudOk, cloud && (printer.checkingControls || printer.cloudCommandBusy()));
         boolean canControl = block == ControlState.Block.NONE;
         snapshot = printer == null ? new JSONObject() : ready ? printer.status : cloud ? printer.cloudStatus : new JSONObject();
         connection.setText(printer == null ? "Preparing connection service…" : printer.connection);
         if (ready) chip(summary, printer.pinProbe() ? "Local · read-only" : "Local", TEAL);
         else if (connecting) chip(summary, "Connecting…", AMBER);
-        else if (cloudFresh || settling) chip(summary, "Cloud", TEAL);
+        else if (cloudFresh || settling) chip(summary, printer.cloudCommandLinkDropped() ? "Cloud !" : "Cloud", printer.cloudCommandLinkDropped() ? AMBER : TEAL);
         else if (cloud && printer.cloudOnline == 0) chip(summary, "Printer offline", MUTED);
         else chip(summary, cloud ? "Waiting for printer" : "Not connected", MUTED);
         if (connecting && !printer.host().equals(host.getText().toString())) { host.setText(printer.host()); access.setText(""); }
@@ -3706,8 +3788,8 @@ public final class MainActivity extends Activity {
         if (cloud && cloudOk && !Showcase.running() && (cloudFresh || settling)) {
             String age = StatusPresentation.age(printer.cloudReportedAt > 0 ? printer.cloudReportedAt : printer.cloudCheckedAt, System.currentTimeMillis());
             String source = printer.cloudLiveOn ? "Live updates" : "Periodic checks";
-            String controls = settling ? "Updating after command…" : printer.cloudCommandBusy() ? "Sending command…"
-                : printer.cloudCommandLinkDropped() ? "Controls reconnect on tap" : source;
+            String controls = printer.checkingControls ? "Connecting controls…" : settling ? "Updating after command…" : printer.cloudCommandBusy() ? "Sending command…"
+                : printer.cloudCommandLinkDropped() ? "Controls offline · tap Cloud" : source;
             reachText = controls + (age.isEmpty() ? "" : " · " + (printer.cloudReportedAt > 0 ? "reported " : "checked ") + age);
         }
         if (!reachText.contentEquals(reach.getText())) reach.setText(reachText);
@@ -4251,14 +4333,25 @@ public final class MainActivity extends Activity {
         if (feedback == null) return;
         if (text == null) text = "";
         if (!lastNotice.equals(text)) { noticeTab = page; lastNotice = text; dismissedFeedback = ""; }
-        boolean uncertain = text.contains(CloudControl.OUTCOME_UNKNOWN) || text.contains("No reply through the cloud") || text.equals(PrinterService.COMMAND_UNKNOWN);
+        boolean uncertain = PrinterService.uncertainOutcome(text);
         boolean cloudTrouble = uncertain || text.contains(CloudControl.CONTROL_DISCONNECTED) || text.contains("not sent") && text.contains("cloud");
         // Keep uncertain outcomes visible. Routine receipts stay with their originating tab.
         boolean show = !text.isEmpty() && !text.equals(dismissedFeedback)
             && (uncertain || page == noticeTab || cloudTrouble && (page == PRINT || page == PRINTER));
+        // Incoming notices must not move Pause or Stop under a finger during a print.
+        boolean inside = page == PRINT && opened[PRINT] == null && printRow != null && printRow.getVisibility()==View.VISIBLE
+                && heroCard.getVisibility()==View.VISIBLE && jobNotices!=null;
+        LinearLayout dest = inside ? jobNotices : content;
+        if (feedback.getParent()!=dest) {
+            LinearLayout from = (LinearLayout)feedback.getParent();
+            from.removeView(feedback); from.removeView(commandHelp);
+            dest.addView(feedback,0); dest.addView(commandHelp,1);
+        }
         commandHelp.setVisibility(show && cloudTrouble && viaCloud() ? View.VISIBLE : View.GONE);
         if (show) {
-            String shown = text.equals(CloudControl.CONTROL_DISCONNECTED) ? "Controls disconnected. The next action reconnects." : text;
+            String shown = uncertain && viaCloud() && !text.contains(PrinterService.COMMAND_UNKNOWN) ? outcomeLabel(text)
+                : text.startsWith(CloudControl.CONTROL_DISCONNECTED) && text.contains("not sent") ? "Controls disconnected. Command not sent."
+                : text.equals(CloudControl.CONTROL_DISCONNECTED) ? "Controls disconnected. Tap Connection to reconnect." : text;
             if (!shown.contentEquals(feedback.getText())) feedback.setText(shown);
             dismissedFeedback = "";
         } else if (text == null || text.isEmpty()) dismissedFeedback = "";
@@ -4341,7 +4434,7 @@ public final class MainActivity extends Activity {
         if (printer != null && printer.usingCloud() && !printer.cloudBackground() && printer.recorder != null && printer.recorder.current() != null)
             Diagnostics.note(Diagnostics.STATUS, "the print's recording pauses while the app is closed: watching through the cloud in the background is off (Print options or Settings turn it on)");
         active = false; stopCamera(); if (toolpathPreview != null) toolpathPreview.release(); main.removeCallbacks(clock); if (printer != null) { printer.observe(null); printer.cloudVisible(false); } super.onStop(); }
-    @Override protected void onDestroy() { if (showcaseScript != null) showcaseScript.cancel(); if (ShowcaseService.listener == showcaseListener && !isChangingConfigurations()) ShowcaseService.listener = null; if (scanning != null) scanning.close(); stopCamera(); if (toolpathPreview != null) toolpathPreview.shutdown(); if (printer != null) printer.observe(null); if (bound) unbindService(binding); checks.shutdownNow(); main.removeCallbacksAndMessages(null); super.onDestroy(); }
+    @Override protected void onDestroy() { if (linkPanel != null) linkPanel.dismiss(); if (showcaseScript != null) showcaseScript.cancel(); if (ShowcaseService.listener == showcaseListener && !isChangingConfigurations()) ShowcaseService.listener = null; if (scanning != null) scanning.close(); stopCamera(); if (toolpathPreview != null) toolpathPreview.shutdown(); if (printer != null) printer.observe(null); if (bound) unbindService(binding); checks.shutdownNow(); main.removeCallbacksAndMessages(null); super.onDestroy(); }
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); out.putString("exportHash", pendingExportHash); out.putString("exportUri", pendingExportUri == null ? "" : pendingExportUri.toString()); out.putString("host", host.getText().toString()); out.putString("serial", serial.getText().toString()); out.putString("diagnostics", diagnostics.getText().toString()); out.putString("profileName", profileName.getText().toString()); out.putBoolean("remember", remember.isChecked()); out.putInt("tab", page); }
     private static final class TransientInputs { String host, code; Bitmap snapshot; }
     @Override public Object onRetainNonConfigurationInstance() { TransientInputs state = new TransientInputs(); state.host = host.getText().toString(); state.code = access.getText().toString(); state.snapshot = pendingSnapshot; return state; }
