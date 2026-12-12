@@ -363,6 +363,26 @@ public class FailureHistoryScreensTest {
         r.activity.finish();
     }
 
+    @Test public void finishedJobsIgnoreOldEstimatesAndNewJobsRecover() throws Exception {
+        Rig r=rig("light",2);
+        tab(r.activity,0);
+        JSONObject machine=r.service.cloudStatus.getJSONObject("machine_status");
+        View remaining=(View)item(r.activity,"statRemaining").getParent();
+        for (int terminal:new int[]{2077,2504}) {
+            machine.put("sub_status",terminal);
+            render(r.activity);
+            assertEquals(View.GONE,remaining.getVisibility());
+            assertEquals(View.GONE,item(r.activity,"doneText").getVisibility());
+            if (terminal==2077) assertEquals(View.GONE,((View)item(r.activity,"statLayer").getParent()).getVisibility());
+            machine.put("sub_status",2075);
+            render(r.activity);
+            assertEquals(View.VISIBLE,remaining.getVisibility());
+            assertEquals(View.VISIBLE,item(r.activity,"doneText").getVisibility());
+            assertEquals(View.VISIBLE,item(r.activity,"statsRow").getVisibility());
+        }
+        r.activity.finish();
+    }
+
     @Test public void progressTracksTheJobAndYieldsToActualThumbnails() throws Exception {
         Rig r=rig("dark",2);
         tab(r.activity,0);

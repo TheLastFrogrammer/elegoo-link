@@ -3891,14 +3891,16 @@ public final class MainActivity extends Activity {
         if (snapshot.length() > 0 && !live) stateText += " · out of date";
         if (!stateText.contentEquals(state.getText())) state.setText(stateText);
         // Job: the file's preview, a large percentage, layer and time left, and a bar; while idle the title stands alone.
-        boolean inJobNow = machine != null && machine.optInt("status", -1) == 2;
+        boolean inJobNow = printing;
+        int subStatus = printing ? machine.optInt("sub_status",-1) : -1;
+        boolean finishedJob = subStatus==2077 || subStatus==2504;
         String printFile = print == null ? "" : print.optString("filename", "");
-        updateRunningStrip(inJobNow && machine.optInt("sub_status") != 2077 && machine.optInt("sub_status") != 2504,live,stateText,printFile,percent,
+        updateRunningStrip(inJobNow && !finishedJob,live,stateText,printFile,percent,
                 inJobNow && print != null && !resumable ? FinishTimes.left(machine,print) : -1);
         percentText.setText(inJobNow ? percent + "%" : ""); percentText.setContentDescription(percent + " percent complete");
         ((View) percentText.getParent()).setVisibility(inJobNow ? View.VISIBLE : View.GONE);
         jobBar.setProgress(percent);
-        statsRow.setVisibility(inJobNow && print != null ? View.VISIBLE : View.GONE);
+        if (!inJobNow || print==null) statsRow.setVisibility(View.GONE);
         // The preview is a read, asked once per file; the printer keeps it under the file's name on its own storage.
         String thumbRequest = (cloud ? printer.cloudSerial : ready ? printer.host() : "") + "/" + printFile;
         if (inJobNow && !printFile.isEmpty() && !thumbRequest.equals(jobThumbAsked) && printer.canQuery() && !printer.busy(Cc2Codec.THUMBNAIL)) { jobThumbAsked = thumbRequest; printer.thumbnail("local", printFile); }
@@ -3921,7 +3923,8 @@ public final class MainActivity extends Activity {
         doneText.setPadding(radial ? 0 : dp(6),dp(5),0,radial ? 0 : dp(8));
         state.setTextColor(inJobNow && (!live || resumable) ? AMBER : INK);
         if (printing && print != null) {
-            long remaining = FinishTimes.left(machine, print);
+            // The printer can report completion before it clears the previous time and layer fields.
+            long remaining = finishedJob ? -1 : FinishTimes.left(machine, print);
             int layers = print.optInt("total_layer", 0);
             String jobName = StatusPresentation.clean(print.optString("filename", "Current print")).replaceFirst("(?i)\\.gcode$", "");
             job.setText(jobName.replace("_","_\u200b").replace("-","-\u200b"));
@@ -3931,6 +3934,12 @@ public final class MainActivity extends Activity {
             // Elapsed comes from this phone's recording of the print; without one the tile steps aside rather than show a dash.
             setTile(statElapsed, StatusPresentation.span(elapsed)); ((View) statElapsed.getParent()).setVisibility(elapsed < 0 ? View.GONE : View.VISIBLE);
             View remainingTile = (View) statRemaining.getParent(); ((LinearLayout.LayoutParams) remainingTile.getLayoutParams()).leftMargin = elapsed < 0 || statsRow.getOrientation() == LinearLayout.VERTICAL ? 0 : dp(8);
+            remainingTile.setVisibility(finishedJob ? View.GONE : View.VISIBLE);
+            boolean layerValid = !finishedJob || (layers>0 && (subStatus!=2077 || print.optInt("current_layer",0)==layers));
+            View layerTile=(View)statLayer.getParent();
+            layerTile.setVisibility(layerValid ? View.VISIBLE : View.GONE);
+            ((LinearLayout.LayoutParams)layerTile.getLayoutParams()).leftMargin = (finishedJob && elapsed<0) || statsRow.getOrientation()==LinearLayout.VERTICAL ? 0 : dp(8);
+            statsRow.setVisibility(finishedJob && elapsed<0 && !layerValid ? View.GONE : View.VISIBLE);
             setTile(statRemaining, StatusPresentation.span(remaining));
             setTile(statLayer, layers > 0 ? print.optInt("current_layer", 0) + " / " + layers : "—");
             String done = !live || remaining < 0 || resumable ? "" : "Done at " + StatusPresentation.doneAt(System.currentTimeMillis(), remaining, Locale.getDefault(), TimeZone.getDefault());
