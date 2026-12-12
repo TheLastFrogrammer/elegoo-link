@@ -164,10 +164,20 @@ public class ScreenshotTest {
             render.invoke(activity);
             View screen=activity.getWindow().getDecorView();
             android.widget.ScrollView scrolling=(android.widget.ScrollView)fieldOf(activity,"mainScroll");
+            screen.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
+            screen.layout(0,0,width,height);
+            screen.getViewTreeObserver().dispatchOnPreDraw();
             scrolling.scrollTo(0,0);
             draw(screen,width,height,new File(out,prefix+"live-"+theme+".png"));
             int[] before=new int[2],after=new int[2];
             ((View)fieldOf(activity,"stop")).getLocationInWindow(before);
+            Field channel=PrinterService.class.getDeclaredField("cloudControl"); channel.setAccessible(true);
+            Object original=channel.get(service);
+            CloudControl lost=new CloudControl(()->{throw new java.io.IOException("offline");},()->null,
+                (java.util.concurrent.ScheduledExecutorService)fieldOf(service,"cloudWorker"));
+            Field reason=CloudControl.class.getDeclaredField("ended"); reason.setAccessible(true);
+            reason.set(lost,CloudControl.CONTROL_DISCONNECTED);
+            channel.set(service,lost);
             service.feedback="Pause · "+CloudControl.CONTROL_DISCONNECTED+" "+CloudControl.OUTCOME_UNKNOWN;
             render.invoke(activity);
             draw(screen,width,height,new File(out,prefix+"uncertain-"+theme+".png"));
@@ -182,10 +192,11 @@ public class ScreenshotTest {
             View sheet=panel.getWindow().getDecorView();
             draw(sheet,width,height,new File(out,prefix+"connection-"+theme+".png"));
             service.cloudOnline=0;
+            service.cloudReportedAt=System.currentTimeMillis()-180000;
             render.invoke(activity);
             draw(sheet,width,height,new File(out,prefix+"offline-"+theme+".png"));
-            panel.dismiss(); service.cloudOnline=1; api.set(service,oldApi);
-            service.trayReadResult(true,"");
+            panel.dismiss(); channel.set(service,original); service.cloudOnline=1; api.set(service,oldApi);
+            service.cloudReportedAt=service.cloudCheckedAt; service.trayReadResult(true,"");
             detailShots(activity,service,out,prefix,theme,width,height);
         }
     }

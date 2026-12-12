@@ -295,6 +295,22 @@ public class FailureHistoryScreensTest {
         r.activity.finish();
     }
 
+    @Test public void statusCheckDistinguishesNewChecksFromNewReports() {
+        MainActivity.StatusCheck check=new MainActivity.StatusCheck();
+        assertEquals("",check.message(20,5,0));
+        check.start(20,5,100);
+        assertTrue(check.message(20,5,101).contains("Checking"));
+        assertTrue(check.waiting);
+        assertTrue(check.message(21,5,102).contains("No newer report"));
+        assertFalse(check.waiting);
+        assertEquals("New report received.",check.message(22,6,103));
+        check.start(22,6,104);
+        assertTrue(check.message(22,6,15104).contains("No update"));
+        assertFalse(check.waiting);
+        check.start(22,0,15105);
+        assertTrue(check.message(23,0,15106).contains("unavailable"));
+    }
+
     @Test public void failedAutomaticReadsBackOffAndPreserveAnUnknownCommand() throws Exception {
         Rig r=rig("dark",2);
         String notice="Pause · "+CloudControl.CONTROL_DISCONNECTED+" "+CloudControl.OUTCOME_UNKNOWN;

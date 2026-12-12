@@ -2144,7 +2144,11 @@ public final class PrinterService extends Service {
                         trayReadResult(ok,acknowledged ? "No tray data" : text);
                         if (automaticTray && !ok) { queryBusy.remove(method); changed(); return; }
                     }
-                    if (query) { if (acknowledged) handleQuery(method, params, result); else handleQueryError(method, text); changed(); return; }
+                    if (query) {
+                        if (acknowledged) handleQuery(method, params, result);
+                        else handleQueryError(method,uncertainOutcome(text) ? "No reply to the " + Cc2Codec.name(method) + " request." : text);
+                        changed(); return;
+                    }
                     Diagnostics.note(Diagnostics.COMMANDS, "Elegoo cloud: " + Cc2Codec.name(method) + (acknowledged ? " acknowledged" : " not acknowledged") + ": " + Diagnostics.scrub(text));
                     if (acknowledged) cloudAckAt = System.currentTimeMillis();
                     feedback = !acknowledged && uncertainOutcome(text) ? Cc2Codec.name(method) + " · " + text : text;

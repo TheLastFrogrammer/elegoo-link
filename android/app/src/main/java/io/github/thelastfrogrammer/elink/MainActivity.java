@@ -257,13 +257,9 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams bannerLayout = new LinearLayout.LayoutParams(-1, -2); bannerLayout.topMargin = dp(8); content.addView(feedback, bannerLayout);
         commandHelp = new LinearLayout(this); commandHelp.setOrientation(LinearLayout.HORIZONTAL);
         content.addView(commandHelp, new LinearLayout.LayoutParams(-1, -2));
-        rowButton(commandHelp, largeText ? "Refresh" : "Check status", () -> {
-            if (printer != null && printer.usingCloud()) {
-                printer.cloudVisible(true);
-                android.widget.Toast.makeText(this, "Checking status only. No command repeated.", android.widget.Toast.LENGTH_SHORT).show();
-            }
-        }, false).setContentDescription("Refresh printer status without repeating the command");
-        rowButton(commandHelp, "Connection", this::connectionDetails, false).setContentDescription("Check controls or open the command log");
+        rowButton(commandHelp, largeText ? "Refresh" : "Check status", () -> connectionDetails(true), false)
+            .setContentDescription("Refresh printer status without repeating the command");
+        rowButton(commandHelp, "Controls", this::connectionDetails, false).setContentDescription("Check controls or open the command log");
         if (getResources().getConfiguration().fontScale <= 1.6f) pairActions(commandHelp);
         commandHelp.setVisibility(View.GONE);
         // Bottom navigation.
@@ -1013,7 +1009,8 @@ public final class MainActivity extends Activity {
     private Runnable updateLinkPanel;
 
     /** Independent status, command and video paths. Opening this view never acquires a control session. */
-    private void connectionDetails() {
+    private void connectionDetails() { connectionDetails(false); }
+    private void connectionDetails(boolean refreshNow) {
         if (linkPanel != null || isFinishing() || isDestroyed()) return;
         if (!viaCloud()) {
             new AlertDialog.Builder(this).setTitle(title.getText().toString().replace(" ▾", ""))
@@ -1029,8 +1026,14 @@ public final class MainActivity extends Activity {
         label(body,title.getText().toString().replace(" ▾","") + " · " + identity.getText(),12,MUTED,false);
         subheading(body,"Printer status");
         TextView statusLine = label(body,"",14,MUTED,false);
-        button(body,"Refresh status",()-> {
-            if (viaCloud() && target.equals(printer.cloudSerial)) printer.cloudVisible(true);
+        TextView receipt = label(body,"",13,MUTED,false);
+        A11y.polite(receipt);
+        StatusCheck request = new StatusCheck();
+        Button refresh = button(body,"Refresh status",()-> {
+            if (!viaCloud() || !target.equals(printer.cloudSerial) || updateLinkPanel==null) return;
+            request.start(printer.cloudCheckedAt,printer.cloudReportedAt,SystemClock.elapsedRealtime());
+            updateLinkPanel.run();
+            printer.cloudVisible(true);
         });
         subheading(body,"Cloud controls");
         TextView route = label(body,"",14,INK,false);
@@ -1039,10 +1042,11 @@ public final class MainActivity extends Activity {
         Button checkLink = button(body,"Connect controls",()->cloudGate(true,()->{
             if (viaCloud() && target.equals(printer.cloudSerial)) printer.checkControls();
         }));
-        label(body,"Connecting sends no printer commands. It may sign out ElegooSlicer.",12,MUTED,false);
+        TextView sharedLogin = label(body,"No command will be sent. Connecting may sign out ElegooSlicer.",12,MUTED,false);
+        TextView traysLine = label(body,"",13,AMBER,false);
+        traysLine.setText("Tray update unavailable. Refresh in Printer › Filament.");
         subheading(body,"Camera");
         TextView video = label(body,"",14,MUTED,false);
-        TextView traysLine = label(body,"",13,AMBER,false);
         button(body,"Command log",()->{ linkPanel.dismiss(); commandLog(); });
         button(body,"Close",()->linkPanel.dismiss());
         linkPanel = new AlertDialog.Builder(this).setView(panel).create();
@@ -1053,8 +1057,17 @@ public final class MainActivity extends Activity {
             long now = System.currentTimeMillis();
             String age = printer.cloudReportedAt>0 ? "Last report " + StatusPresentation.age(printer.cloudReportedAt,now)
                 : printer.cloudCheckedAt>0 ? "Last check " + StatusPresentation.age(printer.cloudCheckedAt,now) : "Waiting for first report";
-            statusLine.setText((printer.cloudOnline==0 ? "Offline" : printer.cloudSettling() ? "Updating" : !fresh ? "Out of date"
-                : printer.cloudLiveOn ? "Live updates" : "Periodic checks") + " · " + age);
+            String stateNow = StatusPresentation.state(printer.cloudStatus);
+            JSONObject machine = printer.cloudStatus.optJSONObject("machine_status");
+            if (machine != null && machine.optInt("status")==2 && machine.has("progress"))
+                stateNow += " · " + Math.max(0,Math.min(100,machine.optInt("progress"))) + "%";
+            String source = printer.cloudOnline==0 ? "Offline" : printer.cloudSettling() ? "Updating" : !fresh ? "Out of date"
+                : printer.cloudLiveOn ? "Live updates" : "Periodic checks";
+            statusLine.setText((machine==null ? "" : (fresh ? "" : "Last known · ") + stateNow + "\n") + source + " · " + age);
+            String result = request.message(printer.cloudCheckedAt,printer.cloudReportedAt,SystemClock.elapsedRealtime());
+            if (!result.contentEquals(receipt.getText())) receipt.setText(result);
+            receipt.setVisibility(result.isEmpty() ? View.GONE : View.VISIBLE);
+            refresh.setEnabled(!request.waiting);
             statusLine.setTextColor(fresh ? TEAL : AMBER);
             boolean connected = printer.controlConnected(), dropped = printer.cloudCommandLinkDropped();
             String state = printer.checkingControls ? "Connecting…" : printer.cloudCommandBusy() ? "Waiting for a reply"
@@ -1066,6 +1079,7 @@ public final class MainActivity extends Activity {
             outcome.setVisibility(unknown ? View.VISIBLE : View.GONE);
             if (unknown) outcome.setText(outcomeLabel(printer.feedback));
             checkLink.setVisibility(connected && !printer.checkingControls ? View.GONE : View.VISIBLE);
+            sharedLogin.setVisibility(checkLink.getVisibility());
             checkLink.setEnabled(fresh && (printer.canCheckControls() || !CloudConsent.given(settings)));
             checkLink.setText(printer.checkingControls ? "Connecting…" : !online || !fresh ? "Waiting for fresh status"
                     : dropped ? "Reconnect controls" : "Connect controls");
@@ -1075,10 +1089,32 @@ public final class MainActivity extends Activity {
                     : missed>0 ? "No picture on " + missed + (missed==1 ? " attempt." : " attempts.") + " Try Watch camera on Print."
                     : "Off · open Watch camera on Print");
             traysLine.setVisibility(printer.trayFailures>0 && !printer.canvasFresh() ? View.VISIBLE : View.GONE);
-            traysLine.setText("Tray update unavailable. Refresh in Printer › Filament.");
+
         };
         updateLinkPanel.run();
         linkPanel.show();
+        if (refreshNow) refresh.performClick();
+    }
+    /** A cloud read may return a cached report. A newer timestamp alone does not confirm an action. */
+    static final class StatusCheck {
+        boolean waiting;
+        long checked, reported, started;
+        String result = "";
+        void start(long checked,long reported,long now) {
+            this.checked=checked; this.reported=reported; started=now; waiting=true;
+        }
+        String message(long check,long report,long now) {
+            if (waiting) {
+                if (check>checked) {
+                    waiting=false;
+                    result = report>reported ? "New report received." : report==0 ? "Checked. Report time unavailable." : "Checked. No newer report yet.";
+                } else if (now-started>=15000) {
+                    waiting=false; result="No update received. Try again later.";
+                } else return "Checking status…";
+            }
+            if (check>checked && report>reported && !result.isEmpty()) result="New report received.";
+            return result;
+        }
     }
     static String outcomeLabel(String text) {
         int end = text.indexOf(" · ");
@@ -4351,7 +4387,7 @@ public final class MainActivity extends Activity {
         if (show) {
             String shown = uncertain && viaCloud() && !text.contains(PrinterService.COMMAND_UNKNOWN) ? outcomeLabel(text)
                 : text.startsWith(CloudControl.CONTROL_DISCONNECTED) && text.contains("not sent") ? "Controls disconnected. Command not sent."
-                : text.equals(CloudControl.CONTROL_DISCONNECTED) ? "Controls disconnected. Tap Connection to reconnect." : text;
+                : text.equals(CloudControl.CONTROL_DISCONNECTED) ? "Controls disconnected. Tap Controls to reconnect." : text;
             if (!shown.contentEquals(feedback.getText())) feedback.setText(shown);
             dismissedFeedback = "";
         } else if (text == null || text.isEmpty()) dismissedFeedback = "";
@@ -5058,7 +5094,7 @@ public final class MainActivity extends Activity {
         // Light theme: the text is a darker shade of the colour on a fainter tint, so it stays above 4.5:1 on the page and card backgrounds.
         int text_ = dark ? color : darker(color);
         view.setText(text); view.setTextColor(text_);
-        GradientDrawable shape = new GradientDrawable(); shape.setCornerRadius(dp(12)); shape.setColor((color & 0x00ffffff) | (dark ? 0x26000000 : 0x14000000)); view.setBackground(shape);
+        GradientDrawable shape = new GradientDrawable(); shape.setCornerRadius(dp(12)); shape.setColor((color & 0x00ffffff) | (dark ? 0x26000000 : 0x14000000)); view.setBackground(view == summary ? new android.graphics.drawable.InsetDrawable(shape,0,dp(9),0,dp(9)) : shape);
     }
     /** A group heading inside a card, set apart from the controls above it. */
     private void subheading(LinearLayout parent, String text) {
