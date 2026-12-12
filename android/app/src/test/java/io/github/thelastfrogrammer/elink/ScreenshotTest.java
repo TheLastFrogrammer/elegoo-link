@@ -152,14 +152,14 @@ public class ScreenshotTest {
             Object oldApi=api.get(service);
             api.set(service,new CloudApi(false,new CloudLogin.Account("id","test","test","test",0,0),"test",null));
             ((View)fieldOf(activity,"summary")).performClick();
-            android.app.AlertDialog panel=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-            View sheet=panel.getWindow().getDecorView();
+            android.app.AlertDialog connectionPanel=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            View sheet=connectionPanel.getWindow().getDecorView();
             draw(sheet,width,height,new File(out,prefix+"connection-"+theme+".png"));
             service.cloudOnline=0;
             service.cloudReportedAt=System.currentTimeMillis()-180000;
             render.invoke(activity);
             draw(sheet,width,height,new File(out,prefix+"offline-"+theme+".png"));
-            panel.dismiss(); channel.set(service,original); service.cloudOnline=1; api.set(service,oldApi);
+            connectionPanel.dismiss(); channel.set(service,original); service.cloudOnline=1; api.set(service,oldApi);
             service.cloudReportedAt=service.cloudCheckedAt; service.trayReadResult(true,"");
             service.feedback=priorNotice;
             org.robolectric.shadows.ShadowLooper.idleMainLooper();
