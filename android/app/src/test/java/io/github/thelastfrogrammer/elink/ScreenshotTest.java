@@ -471,7 +471,6 @@ public class ScreenshotTest {
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888); root.draw(new Canvas(bitmap));
         file.getParentFile().mkdirs();
         try (FileOutputStream stream = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream); }
-        return bitmap;
     }
 
     /** The plate screen's native panel (the page above it is blank here): one model selected, then two with a problem. */
