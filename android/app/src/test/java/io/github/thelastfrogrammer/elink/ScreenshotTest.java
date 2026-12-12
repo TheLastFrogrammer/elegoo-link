@@ -185,6 +185,9 @@ public class ScreenshotTest {
             Method open=MainActivity.class.getDeclaredMethod("openSection",section.getClass());
             open.setAccessible(true); open.invoke(a,section);
             noArgs(a,"render");
+            View screen=a.getWindow().getDecorView();
+            screen.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
+            screen.layout(0,0,width,height);
             ((android.widget.ScrollView)fieldOf(a,"mainScroll")).scrollTo(0,0);
             draw(a.getWindow().getDecorView(),width,height,new File(out,prefix+(i==0?"browser":"filament")+suffix));
         }
@@ -266,6 +269,13 @@ public class ScreenshotTest {
         decor.layout(0,0,width,height);
         ((android.widget.ScrollView)fieldOf(slice,"scroll")).scrollTo(0,result.getTop());
         draw(decor,width,height,new File(out,prefix+"result"+suffix));
+        SectionJumps tabs=(SectionJumps)fieldOf(slice,"jumps");
+        android.widget.Button selectedTab=(android.widget.Button)((android.view.ViewGroup)tabs.getChildAt(0)).getChildAt(3);
+        org.junit.Assert.assertTrue(selectedTab.isSelected());
+        org.junit.Assert.assertEquals("Result",selectedTab.getText().toString());
+        org.junit.Assert.assertNotNull(selectedTab.getLayout());
+        org.junit.Assert.assertTrue(selectedTab.getLeft()>=tabs.getScrollX());
+        org.junit.Assert.assertTrue(selectedTab.getRight()<=tabs.getScrollX()+tabs.getWidth());
         noArgs(slice,"clearResult");
         org.junit.Assert.assertTrue(outputs.isEmpty());
         org.junit.Assert.assertEquals(View.GONE,result.getVisibility());

@@ -40,6 +40,7 @@ final class SectionJumps extends HorizontalScrollView {
         Button b = new Button(getContext());
         b.setText(title); b.setTextSize(14); b.setAllCaps(false); b.setSingleLine();
         b.setMinWidth(dp(48)); b.setMinimumWidth(dp(48)); b.setMinHeight(dp(48)); b.setMinimumHeight(dp(48));
+        b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         b.setStateListAnimator(null); b.setPadding(dp(12),0,dp(12),0);
         b.setOnClickListener(v -> {
             if (reveal != null) reveal.run();
@@ -55,6 +56,9 @@ final class SectionJumps extends HorizontalScrollView {
             });
             page.invalidate();
         });
+        GradientDrawable shape = new GradientDrawable();
+        shape.setCornerRadius(dp(15));
+        b.setBackground(shape);
         strip.addView(b,new LinearLayout.LayoutParams(-2,-2));
         style(index,index == 0);
         if (index == 0) selected = index;
@@ -63,18 +67,27 @@ final class SectionJumps extends HorizontalScrollView {
     private void style(int i, boolean on) {
         Button b = (Button)strip.getChildAt(i);
         b.setTextColor(on ? selectedText : normal);
-        b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        GradientDrawable shape = new GradientDrawable();
-        shape.setCornerRadius(dp(15)); shape.setColor(on ? accent : Color.TRANSPARENT);
-        b.setBackground(shape); A11y.tab(b,on);
+        // Changing the typeface or replacing the background during scrolling invalidates the text layout.
+        ((GradientDrawable)b.getBackground()).setColor(on ? accent : Color.TRANSPARENT);
+        A11y.tab(b,on);
     }
     private void select(int i) {
         if (selected == i) return;
         if (selected >= 0) style(selected,false);
         selected = i;
         style(i,true);
-        View b = strip.getChildAt(i);
-        post(() -> { if (selected == i) smoothScrollTo(b.getLeft() - (getWidth()-b.getWidth())/2,0); });
+        revealSelection();
+    }
+    @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
+        super.onLayout(changed,l,t,r,b);
+        revealSelection();
+    }
+    private void revealSelection() {
+        if (selected < 0 || getWidth()==0) return;
+        View b = strip.getChildAt(selected);
+        if (b.getVisibility()!=VISIBLE || b.getWidth()==0) return;
+        if (b.getLeft()<getScrollX()+dp(8) || b.getRight()>getScrollX()+getWidth()-dp(8))
+            scrollTo(b.getLeft() - (getWidth()-b.getWidth())/2,0);
     }
     void track() {
         int current = -1;
