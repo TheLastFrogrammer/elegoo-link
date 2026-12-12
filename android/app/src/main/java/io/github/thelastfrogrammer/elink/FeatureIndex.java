@@ -72,6 +72,7 @@ final class FeatureIndex {
         new Feature("storage", "Printer storage space", "storage space disk capacity free full", FILES, "Refresh storage", Prepare.NONE, false),
         // Settings
         new Feature("connect", "Connect on Wi-Fi", "connect local lan wifi ip access code printer address", SETTINGS, "Printer connection", Prepare.SETTINGS_LOCAL, false),
+        new Feature("pi-companion", "Pi companion", "raspberry pi companion thermal flir monitor temperature readings", SETTINGS, "Pi companion", Prepare.NONE, true),
         new Feature("cloud", "Elegoo cloud sign-in", "cloud elegoo account sign in login remote away", SETTINGS, "Elegoo cloud", Prepare.SETTINGS_CLOUD, false),
         new Feature("vpn", "Remote access through a VPN", "vpn remote tailscale away route", SETTINGS, "Remote access setup", Prepare.ADVANCED_CONNECTION, true),
         new Feature("printers", "Saved printers", "saved printers profiles switch printer", SETTINGS, "Saved printers", Prepare.SETTINGS_LOCAL, true),
@@ -85,7 +86,7 @@ final class FeatureIndex {
         new Feature("guardian", "Print guardian (beta)", "guardian failure detection spaghetti blob detached knocked camera ai watch print", SETTINGS, "Print guardian (beta)", Prepare.NONE, false),
         new Feature("probe", "Probe the printer", "probe diagnostics ports methods debug", SETTINGS, "Probe printer", Prepare.NONE, true),
         new Feature("fieldcheck", "Field check", "field test check hardware checklist report problems try verify", SETTINGS, "Field check", Prepare.NONE, true),
-        new Feature("companion", "Printer companion", "companion raspberry pi uart console helper root shell firmware hook exact file journal timelapse logs", SETTINGS, "Printer companion (not set up)…", Prepare.NONE, true),
+        new Feature("companion", "Serial access research", "uart console helper root shell firmware hook exact file journal timelapse logs", SETTINGS, "Serial access research…", Prepare.NONE, true),
         new Feature("print-options", "Print options", "print options pictures interval layer alert automations this print preview toolpath instead of camera", PRINT, "Print options…", Prepare.NONE, true).or("Controls"),
         new Feature("integrations", "Other apps: TV, dashboards, relay", "tv fire tv television tablet dashboard api other apps integration stream camera relay reddit server webhook watch remote browser", SETTINGS, "Other apps…", Prepare.NONE, true),
         new Feature("homeassistant", "Home Assistant", "home assistant mqtt broker dashboard sensors automation smart home", SETTINGS, "Send to Home Assistant", Prepare.NONE, false),

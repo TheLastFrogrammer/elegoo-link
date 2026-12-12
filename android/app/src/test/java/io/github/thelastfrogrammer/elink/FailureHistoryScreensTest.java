@@ -34,6 +34,16 @@ import java.util.List;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = 34, qualifiers = "w411dp-h891dp-xxhdpi")
 public class FailureHistoryScreensTest {
+    @Test public void piMonitorIsOptionalAndSearchOpensSetup() throws Exception {
+        MainActivity a = rig("dark", 1).activity;
+        render(a);
+        Field field = MainActivity.class.getDeclaredField("navCompanion"); field.setAccessible(true);
+        Object row = field.get(a);
+        Field wrap = row.getClass().getDeclaredField("wrap"); wrap.setAccessible(true);
+        assertEquals(View.GONE, ((View)wrap.get(row)).getVisibility());
+        call(a, "goToFeature", new Class<?>[]{FeatureIndex.Feature.class}, FeatureIndex.byId("pi-companion"));
+        assertEquals(CompanionActivity.class.getName(), org.robolectric.Shadows.shadowOf(a).getNextStartedActivity().getComponent().getClassName());
+    }
     private static final String SERIAL = "F01PLA1234567890";
     private static final long BEGIN = 1_762_178_700L;
 

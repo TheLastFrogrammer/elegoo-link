@@ -19,6 +19,7 @@ public class FeatureIndexTest {
         assertEquals("probe", first("probe"));
         assertEquals("history", first("reprint"));
         assertEquals("vpn", first("tailscale"));
+        assertEquals("pi-companion", first("raspberry pi"));
         assertTrue(FeatureIndex.search("zzzz nothing", Collections.emptyList()).isEmpty());
     }
 

@@ -15,6 +15,7 @@ final class SectionIcon extends View {
 
     static String path(String name) {
         switch (name) {
+            case "Pi companion": return "M5 5 H19 V19 H5 Z M9 9 H15 V15 H9 Z M9 2 V5 M15 2 V5 M9 19 V22 M15 19 V22 M2 9 H5 M2 15 H5 M19 9 H22 M19 15 H22";
             case "Printer connection": return "M2 8 Q12 -1 22 8 M5 12 Q12 5 19 12 M8 16 Q12 12 16 16 M12 20 h.1";
             case "Recording & alerts": return "M4 17 H20 L18 14 V9 A6 6 0 0 0 6 9 V14 Z M10 20 Q12 23 14 20 M12 2 V3";
             case "Automations & integrations": return "M3 3 H9 V9 H3 Z M15 15 H21 V21 H15 Z M9 6 H16 Q18 6 18 8 V15 M3 15 H9 V21 H3 Z M9 18 H15";

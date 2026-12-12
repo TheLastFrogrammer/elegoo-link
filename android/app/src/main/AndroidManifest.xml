@@ -44,6 +44,8 @@
         </activity>
         <activity android:name=".CloudLoginActivity" android:exported="false" android:label="Sign in with Elegoo"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
+        <activity android:name=".CompanionActivity" android:exported="false" android:label="Pi companion" />
+        <activity android:name=".CompanionHistoryActivity" android:exported="false" android:label="Recent readings" />
         <activity android:name=".CloudStatusActivity" android:exported="false" android:label="Cloud printers" />
         <activity android:name=".CloudCameraActivity" android:exported="false" android:label="Cloud camera"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />

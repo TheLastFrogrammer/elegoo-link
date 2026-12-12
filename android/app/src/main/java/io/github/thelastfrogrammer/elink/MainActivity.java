@@ -296,6 +296,9 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < TAB_COUNT; i++) buildHub(i);
         // Settings: a short front page of sections, the connection first.
         connectionSection = section(SETTINGS, "Printer connection", "");
+        LinearLayout companionList = sectionRows[SETTINGS];
+        listRow(companionList, "Pi companion", "Printer readings and thermal camera", true, this::openCompanion);
+        addSectionIcon((LinearLayout) companionList.getChildAt(companionList.getChildCount()-1), "Pi companion");
         // App preferences, by what they are about: recording and alerts, automations and other apps, appearance, storage and backup.
         preferencesSection = section(SETTINGS, "Recording & alerts", "Print recordings, camera pictures, notifications, print watch and guardian");
         haSection = section(SETTINGS, "Automations & integrations", "Rules for print events, Home Assistant, other apps (read only)");
@@ -551,6 +554,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams navLayout = new LinearLayout.LayoutParams(-1, -2); navLayout.topMargin = dp(12); currentSection.addView(nav, navLayout); sectionRows[PRINT] = nav;
         printNav = nav;
         navToolpath = navRow(nav, "Live toolpath", "", () -> liveToolpath.performClick());
+        navCompanion = navRow(nav, "Pi companion", "Printer and thermal readings", this::openCompanion);
         navSlice = navRow(nav, "Prepare a model", "Slice on this phone; no printer needed", () -> quickSlice.performClick());
         navOptions = navRow(nav, "Print options", "", () -> printOptions.performClick());
         navRecording = navRow(nav, "This print's recording", "Graphs, camera pictures and your notes", () -> graphs.performClick());
@@ -848,7 +852,7 @@ public final class MainActivity extends Activity {
         ScrollView probeArea = new ScrollView(this); probeArea.addView(probeResult);
         help.addView(probeArea, new LinearLayout.LayoutParams(-1, dp(200))); probeArea.setVisibility(View.GONE);
         button(help, "Field check…", () -> startActivity(new Intent(this, FieldCheckActivity.class)));
-        button(help, "Printer companion (not set up)…", this::companionDialog);
+        button(help, "Serial access research…", this::companionDialog);
         button(help, "View logs…", () -> startActivity(new Intent(this, LogsActivity.class)));
         button(help, "Share diagnostics…", this::shareDiagnostics);
         currentSection = aboutSection.body;
@@ -1572,6 +1576,9 @@ public final class MainActivity extends Activity {
      * Goes to a feature: its tab, any collapsed section or Settings mode it lives in, then brings its button into view and
      * marks it. Only features that open a screen or a dialog are pressed; printer-changing buttons are only shown.
      */
+    private void openCompanion() { startActivity(new Intent(this, CompanionActivity.class)); }
+    private NavRow navCompanion;
+    private boolean companionConfigured;
     private void goToFeature(FeatureIndex.Feature f) {
         settings.edit().putString("recentFeatures", String.join(",", FeatureIndex.used(recentFeatures(), f.id))).apply();
         switch (f.id) {   // tools that live on the Slice screen
@@ -1579,6 +1586,7 @@ public final class MainActivity extends Activity {
             case "find-models": startActivityForResult(new Intent(this, SliceActivity.class).putExtra(SliceActivity.EXTRA_OPEN, "find"), SLICE); return;
             case "calibration": startActivityForResult(new Intent(this, SliceActivity.class).putExtra(SliceActivity.EXTRA_OPEN, "calibration"), SLICE); return;
             case "projects": startActivity(new Intent(this, ProjectsActivity.class)); return;
+            case "pi-companion": openCompanion(); return;
             case "bedmesh": startActivity(new Intent(this, BedMeshActivity.class)); return;
             default: break;
         }
@@ -1921,6 +1929,7 @@ public final class MainActivity extends Activity {
     /** The Print tab's list: the rows that fit now, mirroring the buttons render() keeps (navigation only). */
     private void renderPrintNav() {
         showNav(navToolpath, liveToolpath.getVisibility() == View.VISIBLE, null);
+        showNav(navCompanion, companionConfigured, null);
         showNav(navSlice, quickSlice.getVisibility() == View.VISIBLE || heroCard.getVisibility() != View.VISIBLE, null);
         List<String> options = new ArrayList<>();
         if (picturesNow.getVisibility() == View.VISIBLE) options.add(picturesNow.getText().toString().replace("…", ""));
@@ -2367,8 +2376,8 @@ public final class MainActivity extends Activity {
      */
     private void companionDialog() {
         LinearLayout body = dialogBody();
-        label(body, "Not set up. The app works without one.", 15, INK, true);
-        label(body, "A companion would read, never write, what the printer keeps to itself:", 14, INK, false);
+        label(body, "This concept is separate from Pi companion. Network monitoring needs no serial adapter.", 15, INK, true);
+        label(body, "A serial connection might let us read the following data.", 14, INK, false);
         for (String line : new String[] {
                 "• The exact G-code of a print started elsewhere (USB stick, the printer's screen), so Live toolpath and the guardian can use it.",
                 "• The printer's own job journal, finished timelapses and thumbnails.",
@@ -2379,7 +2388,7 @@ public final class MainActivity extends Activity {
             + "This is research, not yet tried on a real printer. The printer must keep working normally without it, firmware stays untouched, and the app will never install it for you.", 13, MUTED, false);
         label(body, "Until then: the File source line on the Print tab says whether this phone holds the exact file of the running print; prints sent or sliced from this app always keep one.", 13, MUTED, false);
         ScrollView scroll = new ScrollView(this); scroll.addView(body);
-        new AlertDialog.Builder(this).setTitle("Printer companion").setView(scroll).setPositiveButton("Close", null).show();
+        new AlertDialog.Builder(this).setTitle("Serial access research").setView(scroll).setPositiveButton("Close", null).show();
     }
     /** The running print's options: each opens its own dialog (nothing here is sent to the printer). */
     private void printOptionsDialog() {
@@ -3134,6 +3143,7 @@ public final class MainActivity extends Activity {
         extraImage.setOnClickListener(v -> cameraFullScreen()); A11y.clickLabel(extraImage, "Show the camera full screen");
         extraList = new LinearLayout(this); extraList.setOrientation(LinearLayout.VERTICAL); added.addView(extraList);
         button(added, "Add a camera…", () -> editExtraCamera(null));
+        button(added, "Pi companion", this::openCompanion);
         renderExtraCameras();
         // Lining up and checking, as quiet rows: the check is diagnostics, kept last.
         LinearLayout tools = card(null);
@@ -4538,6 +4548,9 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onStart() { rateCheckedAt = 0;
         super.onStart(); active = true; monitorCameraTried = false;
+        companionConfigured = !CompanionClient.savedBase(this).isEmpty();
+        renderExtraCameras();
+        renderPrintNav();
         if (page == FILES) { refreshQuickSlices(); if (opened[FILES] == phoneSection) refreshRecentGrid(); }
         if (page == HISTORY) refreshStats();
         if (!"robolectric".equals(android.os.Build.FINGERPRINT) && !Showcase.running()) checkForUpdate(false);   // at most once a day, if allowed

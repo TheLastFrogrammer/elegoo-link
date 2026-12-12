@@ -706,7 +706,8 @@ public final class RecordingsActivity extends Activity {
                     prefs.edit().putString("recordingMetric",metric).putInt("recordingChart",index).apply();
                     pick[0].run();
                 });
-                chip.setSingleLine(); chip.setTextSize(14); chip.setPadding(dp(14),dp(8),dp(14),dp(8));
+                int inset = dp(getResources().getConfiguration().fontScale > 1.2f || getResources().getConfiguration().screenWidthDp < 370 ? 9 : 14);
+                chip.setSingleLine(); chip.setTextSize(14); chip.setPadding(inset,dp(8),inset,dp(8));
                 chip.setMinWidth(dp(60)); chip.setMinimumWidth(dp(60));
                 LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams)chip.getLayoutParams();
                 lp.weight = 0; lp.width = -2;
@@ -719,7 +720,7 @@ public final class RecordingsActivity extends Activity {
             int chosen = metric.isEmpty() ? Math.max(0,Math.min(prefs.getInt("recordingChart",0),chips.size()-1)) : 0;
             for (int i=0;i<chips.size();i++) if (metric.contentEquals(chips.get(i).getText())) chosen=i;
             Button active = chips.get(chosen);
-            active.post(() -> chooser.smoothScrollTo(active.getLeft()-(chooser.getWidth()-active.getWidth())/2,0));
+            if (chooser.isLaidOut()) chooser.smoothScrollTo(active.getLeft()-(chooser.getWidth()-active.getWidth())/2,0);
             for (int i = 0; i < shownCharts.size(); i++) {
                 boolean on = i == chosen; shownCharts.get(i).setVisibility(on ? View.VISIBLE : View.GONE);
                 chips.get(i).setTextColor(on ? (dark ? WorkshopUi.NIGHT : Color.WHITE) : accent);
@@ -729,10 +730,18 @@ public final class RecordingsActivity extends Activity {
             }
         };
         if (!all && !shownCharts.isEmpty()) {
+            // A collapsed section can stay unmeasured until the first time it opens.
+            chooser.addOnLayoutChangeListener((v, l, t0, r, b, oldL, oldT, oldR, oldB) -> {
+                if (r - l == oldR - oldL) return;
+                for (Button chip : chips) if (chip.isSelected()) {
+                    chooser.scrollTo(chip.getLeft() - (chooser.getWidth() - chip.getWidth()) / 2, 0);
+                    break;
+                }
+            });
             pick[0].run();
             attachPreview(charts, pictureTimes, k -> k);
-            label(charts, "Drag to read values. Dashed lines show targets. Times use your phone’s clock." + (pictureTimes.length > 0 ? " Ticks along the bottom are the camera pictures; the one from the moment you touch shows under the chart." : "")
-                + " Pinch to zoom, pan with two fingers or double-tap to reset.", 12, muted, false);
+            label(charts, "Drag for readings in local time. Dashes show targets." + (pictureTimes.length > 0 ? " Ticks mark photos. Drag to preview them below." : "")
+                + " Pinch to zoom, use two fingers to pan or double-tap to reset.", 12, muted, false);
         } else if (!all) target.removeView(charts);
     }
 
@@ -1274,7 +1283,7 @@ public final class RecordingsActivity extends Activity {
         HeadPositions3DView space = new HeadPositions3DView(this, ink, muted, grid, surface, dark ? 0xff9ec5f4 : 0xffb7d3f5, dark ? 0xff2a78d6 : 0xff1a4f9c)
             .set(at.toArray(new double[0][]), seen.toArray(new double[0][]), bedX, bedY).pictures(thumb, open);
         LinearLayout chips = new LinearLayout(this); chips.setOrientation(LinearLayout.HORIZONTAL); card.addView(chips);
-        card.addView(overTime, new LinearLayout.LayoutParams(-1, dp(240)));
+        card.addView(overTime, new LinearLayout.LayoutParams(-1, -2));
         attachPreview(card, times, index::get);
         android.content.SharedPreferences prefs = getSharedPreferences("workshop-settings", MODE_PRIVATE);
         // The 3D view with its key: what the dots and lines are, and the readings behind them, which can be hidden.
@@ -1724,7 +1733,7 @@ public final class RecordingsActivity extends Activity {
         view.set(title, unit, t, present, min, max);
         if (shown != null && shown.start > 0) view.clock(shown.start);
         warmUp(view);
-        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, dp(240)); at.topMargin = dp(4); parent.addView(view, at);
+        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2); at.topMargin = dp(4); parent.addView(view, at);
         return view;
     }
 
@@ -1884,8 +1893,16 @@ public final class RecordingsActivity extends Activity {
     private void tile(LinearLayout row, String caption, String value, int gap) {
         LinearLayout tile = new LinearLayout(this); tile.setOrientation(LinearLayout.VERTICAL); tile.setPadding(dp(12), dp(10), dp(12), dp(10));
         GradientDrawable shape = new GradientDrawable(); shape.setColor(surface); shape.setCornerRadius(dp(16)); tile.setBackground(shape);
-        label(tile, caption, 12, muted, false); label(tile, value, 16, ink, true);   // wraps at large font sizes; the row takes the tallest tile
         boolean stack = row.getOrientation() == LinearLayout.VERTICAL;
+        TextView key = label(tile, caption, 12, muted, false), result = label(tile, value, 16, ink, true);
+        if (stack) {
+            tile.setOrientation(LinearLayout.HORIZONTAL);
+            tile.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            key.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+            result.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            result.setGravity(android.view.Gravity.END);
+            result.setPaddingRelative(dp(8), dp(3), 0, dp(3));
+        }
         LinearLayout.LayoutParams layout = stack ? new LinearLayout.LayoutParams(-1,-2) : new LinearLayout.LayoutParams(0,-1,1);
         layout.leftMargin = stack ? 0 : gap; layout.topMargin = dp(8); row.addView(tile,layout);
     }

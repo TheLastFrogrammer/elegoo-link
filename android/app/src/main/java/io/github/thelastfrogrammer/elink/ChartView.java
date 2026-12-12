@@ -129,6 +129,7 @@ final class ChartView extends View {
             if (!Double.isInfinite(lo)) description.append(", lowest ").append(format(lo)).append(unit).append(", highest ").append(format(hi)).append(unit);
         }
         setContentDescription(description.toString());
+        requestLayout();
         invalidate();
     }
 
@@ -136,7 +137,9 @@ final class ChartView extends View {
     void clock(long startMillis) { clockStart = startMillis; invalidate(); }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
-        setMeasuredDimension(MeasureSpec.getSize(widthSpec), resolveSize(Math.round(240 * density * f), heightSpec));
+        int width = MeasureSpec.getSize(widthSpec);
+        int extraRows = series.size() > 1 ? legendRows(width) - 1 : 0;
+        setMeasuredDimension(width, resolveSize(Math.round((240 + 20 * extraRows) * density * f), heightSpec));
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
@@ -161,17 +164,44 @@ final class ChartView extends View {
 
     private float plotLeft() { return 44 * density * f; }
     /** Room on the right for direct end labels when there are several series. */
-    private float plotRight() { return (series.size() > 1 && !stacked ? 64 : 12) * density; }
+    private float endLabelSpace() {
+        if (series.size() < 2 || stacked) return 0;
+        float room = 0;
+        for (Series s : series) if (!s.dashed) room = Math.max(room, small.measureText(s.name) + 10 * density);
+        // Leave labels in the legend when writing them again would crowd the plot.
+        return room <= getWidth() - plotLeft() - 128 * density ? room : 0;
+    }
+    private float plotRight() { return Math.max(12 * density, endLabelSpace()); }
+
+    /** Keep an entire tick on screen and skip it when it would run into its neighbour. */
+    static float tickCenter(float x, float width, float limit, float earliestLeft) {
+        float left = Math.min(limit - width, Math.max(0, x - width / 2));
+        return left < earliestLeft ? Float.NaN : left + width / 2;
+    }
+
+    private float drawTick(Canvas canvas, String label, float x, float y, float earliestLeft) {
+        float width = small.measureText(label);
+        float center = tickCenter(x, width, getWidth(), earliestLeft);
+        if (Float.isNaN(center)) return earliestLeft;
+        canvas.drawText(label, center, y, small);
+        return center + width / 2 + 10 * density;
+    }
     private float plotTop() { return series.size() > 1 ? (30 + 20 * legendRows(getWidth())) * density * f : 30 * density * f; }
     private float plotBottom() { return 24 * density * f; }
 
     @Override protected void onDraw(Canvas canvas) {
-        canvas.drawText(title + (unit.isEmpty() ? "" : " (" + unit.trim() + ")"), 0, 16 * density * f, text);
+        String heading = title + (unit.isEmpty() ? "" : " (" + unit.trim() + ")");
+        String hint = "Zoomed · double-tap for all";
+        if (zoomed() && text.measureText(heading) + small.measureText(hint) + 8 * density > getWidth()) hint = "Zoomed";
+        float available = getWidth() - (zoomed() ? small.measureText(hint) + 8 * density : 0);
+        if (text.measureText(heading) > available)
+            heading = heading.substring(0, text.breakText(heading, true, Math.max(0, available - text.measureText("…")), null)) + "…";
+        canvas.drawText(heading, 0, 16 * density * f, text);
         float left = plotLeft(), top = plotTop(), right = getWidth() - plotRight(), bottom = getHeight() - plotBottom();
         if (series.size() > 1) legend(canvas, 40 * density * f, getWidth());
         if (seconds.length < 2) { small.setTextAlign(Paint.Align.LEFT); canvas.drawText("Not enough samples yet.", left, (top + bottom) / 2, small); return; }
         double[] view = range();
-        if (zoomed()) { small.setTextAlign(Paint.Align.RIGHT); canvas.drawText("Zoomed · double-tap for all", getWidth(), 16 * density * f, small); }
+        if (zoomed()) { small.setTextAlign(Paint.Align.RIGHT); canvas.drawText(hint, getWidth(), 16 * density * f, small); }
         double lo = fixedMin, hi = fixedMax;
         if (Double.isNaN(lo) || Double.isNaN(hi)) {
             lo = Double.POSITIVE_INFINITY; hi = Double.NEGATIVE_INFINITY;
@@ -192,19 +222,20 @@ final class ChartView extends View {
         }
         // Time ticks: clock times on round hours and minutes when the print's start is known, otherwise elapsed time.
         small.setTextAlign(Paint.Align.CENTER);
+        float earliestLeft = 0;
         double xStep = layerAxis ? Math.max(1, niceStep((x1 - x0) / 4)) : niceTime((x1 - x0) / 4);
         if (layerAxis) for (double t = Math.ceil(x0 / xStep) * xStep; t <= x1; t += xStep) {
             float x = (float) (left + (t - x0) / (x1 - x0) * (right - left));
-            canvas.drawText(format(t), x, bottom + 16 * density * f, small);
+            earliestLeft = drawTick(canvas, format(t), x, bottom + 16 * density * f, earliestLeft);
         } else if (clockStart > 0) {
             double local0 = localSeconds(clockStart);
             for (double local = Math.ceil((local0 + x0) / xStep) * xStep; local <= local0 + x1; local += xStep) {
                 float x = (float) (left + (local - local0 - x0) / (x1 - x0) * (right - left));
-                canvas.drawText(clockOfDay((long) local), x, bottom + 16 * density * f, small);
+                earliestLeft = drawTick(canvas, clockOfDay((long) local), x, bottom + 16 * density * f, earliestLeft);
             }
         } else for (double t = Math.ceil(x0 / xStep) * xStep; t <= x1; t += xStep) {
             float x = (float) (left + (t - x0) / (x1 - x0) * (right - left));
-            canvas.drawText(elapsed(t), x, bottom + 16 * density * f, small);
+            earliestLeft = drawTick(canvas, elapsed(t), x, bottom + 16 * density * f, earliestLeft);
         }
         // The data stays inside the plot when zoomed.
         canvas.save(); canvas.clipRect(left - 2 * density, top - 2 * density, right + 2 * density, bottom + 2 * density);
@@ -290,7 +321,7 @@ final class ChartView extends View {
         line.setPathEffect(null);
         canvas.restore();
         // Direct end labels for measured series, nudged apart so they never overlap; text stays in ink.
-        if (series.size() > 1 && !stacked) {
+        if (endLabelSpace() > 0) {
             List<float[]> ends = new ArrayList<>(); List<String> names = new ArrayList<>();
             for (Series s : series) {
                 if (s.dashed) continue; double v = Double.NaN; for (int i = Math.min(s.values.length, seconds.length) - 1; i >= 0 && Double.isNaN(v); i--) if (visible(i, view)) v = s.values[i]; if (Double.isNaN(v)) continue;
@@ -300,7 +331,12 @@ final class ChartView extends View {
             Arrays.sort(order, (a, b) -> Float.compare(ends.get(a)[0], ends.get(b)[0]));
             float previous = Float.NEGATIVE_INFINITY, gap = 13 * density * f;
             small.setTextAlign(Paint.Align.LEFT); small.setColor(ink);
-            for (int i : order) { float y = Math.max(ends.get(i)[0] + 4 * density, previous + gap); previous = y; canvas.drawText(names.get(i), right + 6 * density, y, small); }
+            int remaining = order.length;
+            if (remaining * gap <= bottom - top) for (int i : order) {
+                float y = Math.min(bottom - (--remaining) * gap, Math.max(ends.get(i)[0] + 4 * density, previous + gap));
+                previous = y;
+                canvas.drawText(names.get(i), right + 6 * density, y, small);
+            }
             small.setColor(muted);
         }
         // Crosshair and readout.
