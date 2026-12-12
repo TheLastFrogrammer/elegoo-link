@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "workshop-file-bridge"
+version = "0.1.0"
+requires-python = ">=3.10"
+
+[tool.setuptools]
+py-modules = ["workshop_file_bridge"]
+
+[project.entry-points."link_workshop.printers.v2"]
+file-bridge = "workshop_file_bridge:Bridge"
+
+[project.entry-points."link_workshop.cameras.v2"]
+file-still = "workshop_file_bridge:Still"

@@ -1,6 +1,7 @@
 """Version 2 read-only printer adapter SPI. Drivers own I/O, callers only read cached data."""
 from dataclasses import dataclass, fields
 from importlib import metadata
+from contracts import Channel, channels, profile
 from typing import Optional, Protocol
 import os
 import re
@@ -50,6 +51,7 @@ class Sample:
     connection: str
     age_ms: Optional[int] = None
     reading: Optional[Reading] = None
+    channels: tuple[Channel, ...] = ()
 
 
 class Driver(Protocol):
@@ -71,7 +73,8 @@ def checked(driver):
             return Sample('stale', age)
         if isinstance(sample.reading, Reading):
             Reading.__post_init__(sample.reading)
-            return sample
+            channels(sample.channels)
+            return Sample('live', age, sample.reading, sample.channels)
     except Exception:
         pass
     return Sample('disconnected')
@@ -109,14 +112,17 @@ class Worker:
         age = sample.age_ms
         if age is not None:
             age += int((time.monotonic() - at)*1000)
-        return Sample(sample.connection, age, sample.reading)
+        return Sample(sample.connection, age, sample.reading, sample.channels)
+
+    def poll(self):
+        reading, age = self.fetch()
+        return Sample('live', age, reading)
 
     def run(self):
         delay = 2
         while not self.halt.is_set():
             try:
-                reading, age = self.fetch()
-                self.publish(Sample('live', age, reading))
+                self.publish(self.poll())
                 wait, delay = self.interval, 2
             except Refused:
                 self.publish(Sample('rejected'))
@@ -143,8 +149,18 @@ def validate(options, required, optional=()):
 
 class Registry:
     """Only explicitly selected, locally installed third-party entry points are loaded."""
-    def __init__(self):
+    def __init__(self, group='link_workshop.printers.v2', methods=('start','stop','snapshot')):
+        self.group = group
+        self.methods = methods
         self.factories = {}
+
+    def catalog(self):
+        from dataclasses import asdict
+        return {name:asdict(profile(factory)) for name,factory in self.factories.items()}
+
+    def installed(self):
+        points = metadata.entry_points()
+        return points.select(group=self.group) if hasattr(points,'select') else points.get(self.group,())
 
     def register(self, name, factory):
         if not ID.fullmatch(name) or name in self.factories or not callable(factory):
@@ -152,15 +168,14 @@ class Registry:
         self.factories[name] = factory
 
     def create(self, name, options):
+        if not ID.fullmatch(name) or not isinstance(options,dict):
+            raise ValueError('Invalid adapter configuration')
         if name not in self.factories:
-            points = metadata.entry_points()
-            group = 'link_workshop.printers.v2'
-            entries = points.select(group=group) if hasattr(points,'select') else points.get(group,())
-            matches = [p for p in entries if p.name == name]
+            matches = [p for p in self.installed() if p.name == name]
             if len(matches) != 1:
                 raise ValueError('Unknown or ambiguous driver')
             self.register(name, matches[0].load())
         driver = self.factories[name](options)
-        if not all(callable(getattr(driver, f, None)) for f in ('start','stop','snapshot')):
+        if not all(callable(getattr(driver, f, None)) for f in self.methods):
             raise ValueError('Driver lacks lifecycle methods')
         return driver

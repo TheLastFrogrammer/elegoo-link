@@ -9,7 +9,7 @@ import time
 from urllib.parse import urlencode, urlsplit
 import uuid
 
-from adapters import elegoo, get_json
+from adapters import elegoo, get_json, cloud
 from printer import _readings
 from workshop import Sample, Worker, Refused, validate
 
@@ -195,9 +195,11 @@ def broker(info):
 
 
 class Cloud(Worker):
+    profile = cloud.profile
     def __init__(self, options):
         validate(options,['session','serial'],['push'])
         super().__init__()
+        self.exclusive_resource = ('session',Path(options['session']).expanduser().resolve())
         self.account = Account(options['session'])
         self.serial = options['serial']
         self.push = options.get('push',True)

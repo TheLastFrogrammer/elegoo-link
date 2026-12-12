@@ -1,3 +1,5 @@
+See [Extending Link Workshop](INTERFACES.md) for the 0.5 interface additions and installable examples.
+
 # Writing a printer driver
 
 A driver implements a cached, read-only source. Its contract lives in workshop.py. The registry accepts a factory taking the options object and returning a driver. New drivers do not depend on the Elegoo protocol. Adapters are trusted Python code running with the service account's access. Install only reviewed packages. No API accepts module paths, commands or plugin uploads.

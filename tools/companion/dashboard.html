@@ -70,6 +70,32 @@ async function historyPlot(el,id){
   add(slot,'small',time(first)+' – '+time(last)+' · Gaps indicate missing samples');
  }catch{el.lastChild.textContent='History unavailable'}
 }
+function panel(parent,key,label,render){
+ const det=add(parent,'details');add(det,'summary',label);add(det,'div','Loading…');
+ det.dataset.key=key;
+ det.ontoggle=()=>{
+  if(!det.isConnected)return;
+  if(det.open){openIds.add(key);render(det)}else openIds.delete(key);
+ };
+ det.open=openIds.has(key);
+}
+async function showJobs(det,p){
+ try{
+  const {jobs}=await get('/v2/printers/'+p.id+'/jobs');
+  if(!det.isConnected||!det.open)return;
+  const slot=det.lastChild;slot.replaceChildren();
+  add(slot,'small','Observed since the monitor started. Gaps split a print into separate records.');
+  if(!jobs.length)add(slot,'p','No print observed yet.');
+  for(const j of jobs){
+   const box=add(slot,'div',null,'metric');box.style.marginTop='8px';
+   const label=({gap:'Signal gap',reset:'Progress reset',unknown:'End unconfirmed'})[j.outcome]||title(j.outcome||j.phase);
+   add(box,'strong',label+(j.progress==null?'':' · '+Math.round(j.progress)+'%'));
+   add(box,'small',new Date(j.first_ms).toLocaleString()+' · '+Math.floor((j.last_ms-j.first_ms)/60000)+' min observed');
+   const text=[j.layer==null?null:'Layer '+j.layer,j.pauses+' pauses',j.peak_nozzle_c==null?null:'Peak nozzle '+temp(j.peak_nozzle_c),j.peak_bed_c==null?null:'Peak bed '+temp(j.peak_bed_c)];
+   add(box,'p',text.filter(Boolean).join(' · '));
+  }
+ }catch{det.lastChild.textContent='Jobs unavailable'}
+}
 function card(parent,p){
  const n=add(parent,'article'),line=add(n,'div',null,'line');
  n.dataset.key=p.id;
@@ -86,16 +112,34 @@ function card(parent,p){
   }
   const metrics=add(n,'div',null,'metrics');
   metric(metrics,'Nozzle',temp(r.nozzle_c));metric(metrics,'Bed',temp(r.bed_c));metric(metrics,'Chamber',temp(r.chamber_c));
+  for(const c of p.channels||[]){
+   const format=v=>c.unit==='bool'?(v?'On':'Off'):v+' '+c.unit;
+   metric(metrics,c.label,c.value==null?'—':format(c.value)+(c.target==null?'':' / '+format(c.target)));
+  }
   metric(metrics,'Layer',r.layer==null?null:r.layer+(r.layers?' / '+r.layers:''));
   metric(metrics,'Remaining',r.remaining_s==null?null:Math.ceil(r.remaining_s/60)+' min');
  }else add(n,'p',({rejected:'Check the printer sign-in and restart the monitor.',stale:'Waiting for fresh readings.',disabled:'Camera only.',connecting:'Waiting for the first report.'})[p.connection]||'Connection lost. Retrying…','warn');
  if(p.capabilities.archive)add(n,'a','Review last 7 days →').href='/archive#'+p.id;
- if(p.capabilities.history){
-  const det=add(n,'details');add(det,'summary','Temperature history');add(det,'div','Loading…');
-  det.dataset.key=p.id;
-  det.ontoggle=()=>{if(!det.isConnected)return;if(det.open){openIds.add(p.id);historyPlot(det,p.id)}else openIds.delete(p.id)};
-  det.open=openIds.has(p.id);
- }
+ if(p.capabilities.camera)panel(n,p.id+'.camera','Camera · '+title(p.camera.connection),det=>{
+  const box=det.lastChild;box.replaceChildren();
+  if(p.camera.connection!=='live'){box.textContent='No fresh image';return}
+  const img=add(box,'img');img.alt=p.name+' camera';img.onerror=()=>box.textContent='Camera unavailable';
+  img.src='/v2/printers/'+p.id+'/snapshot.jpg';
+ });
+ if(p.capabilities.jobs)panel(n,p.id+'.jobs','Recent prints',det=>showJobs(det,p));
+ if(p.capabilities.history)panel(n,p.id+'.history','Temperature history',det=>historyPlot(det,p.id));
+ panel(n,p.id+'.info','Adapter details',det=>{
+  const slot=det.lastChild;slot.replaceChildren();
+  const cap=p.capabilities;
+  add(slot,'p',p.driver+' · '+cap.transport.toUpperCase()+' · Read only');
+  add(slot,'small',cap.metrics?'Supported fields':'Driver has no field declaration');
+  for(const key of cap.metrics||[]){
+   const row=add(slot,'div',null,'line');
+   add(row,'span',title(key.replaceAll('_',' ')));
+   add(row,'b',p.reading?.[key]??'—');
+  }
+  if(cap.channels)add(slot,'p','Additional sensor channels supported');
+ });
 }
 let timer,running=false;
 async function load(){
@@ -110,7 +154,7 @@ async function load(){
   main.replaceChildren();
   for(const p of f.printers)card(main,p);
   for(const det of main.querySelectorAll('details[open]')){
-   const old=prior.get(det.dataset.key);if(old)det.lastChild.replaceWith(old);
+   const old=prior.get(det.dataset.key);if(old&&!det.dataset.key.endsWith('.camera'))det.lastChild.replaceWith(old);
   }
   if(focus)document.querySelector('details[data-key="'+focus+'"] summary')?.focus({preventScroll:true});
   health.className='';health.textContent=f.printers.filter(p=>p.connection==='live').length+' live · Checked '+new Date().toLocaleTimeString();

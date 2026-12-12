@@ -1,4 +1,5 @@
 """Link Workshop companion. Read-only printer monitoring and optional FLIR preview."""
+import re
 import argparse, base64, getpass, hmac, io, json, os, threading, time
 from fleet import Fleet, Demo, History
 from workshop import checked, Sample
@@ -169,7 +170,24 @@ class Handler(BaseHTTPRequestHandler):
         if route.startswith('/v2/printers/'):
             parts = route.split('/')
             key = parts[3]
-            if (len(parts)==6 and key in fleet.entries and fleet.archive
+            if len(parts)==5 and parts[4]=='snapshot.jpg' and key in fleet.cameras:
+                _, data = fleet.cameras[key].read()
+                if data is None:
+                    return self.send_error(503,'Camera unavailable')
+                return self.send_bytes(data,'image/jpeg')
+            if len(parts)==5 and parts[4]=='jobs' and key in fleet.timelines:
+                payload = dict(version=2,id=key,simulated=self.server.frames.demo,
+                               jobs=fleet.timelines[key].recent())
+            elif len(parts) in (5,6) and parts[4]=='events' and key in fleet.timelines:
+                args = {}
+                if len(parts)==6:
+                    match = re.fullmatch(r'([0-9a-f]{16})-([0-9]{1,16})',parts[5])
+                    if not match:
+                        return self.send_error(404)
+                    args = dict(epoch=match[1],after=int(match[2]),timeout=15)
+                payload = dict(version=2,id=key,simulated=self.server.frames.demo,
+                               **fleet.timelines[key].changes(**args))
+            elif (len(parts)==6 and key in fleet.entries and fleet.archive
                     and parts[4]=='archive' and parts[5].removesuffix('.csv') in tuple('0123456')):
                 import sqlite3
                 from archive import export
@@ -258,27 +276,41 @@ def main(argv=None):
     p.add_argument('--bind', default='127.0.0.1', help='Private IPv4 address, defaults to local only')
     p.add_argument('--port', type=int, default=8765)
     mode = p.add_mutually_exclusive_group()
+    mode.add_argument('--drivers',action='store_true',help='List built-in adapters and their option names')
     mode.add_argument('--demo', action='store_true', help='Simulated printer and camera, no device connections')
     mode.add_argument('--config', help='Version 2 printer fleet JSON')
     mode.add_argument('--printer', metavar='HOST', help='Optional LAN printer address')
     p.add_argument('--serial', help='Serial number of the LAN printer')
-    p.add_argument('--no-camera', action='store_true', help='Run without a camera or imaging libraries')
+    p.add_argument('--no-camera', action='store_true', help='Disable all image capture')
+    p.add_argument('--no-thermal', action='store_true', help='Disable FLIR while keeping per-printer cameras')
     p.add_argument('--history', action='store_true', help='Enable /v1/history, the last 720 five-second samples in RAM')
     p.add_argument('--archive', metavar='FILE', help='Persist seven days of samples in SQLite. Enables history.')
+    p.add_argument('--check',action='store_true',help='Validate --config without starting monitors')
     args = p.parse_args(argv)
+    if args.drivers:
+        import adapters, cameras
+        def catalog(reg):
+            return dict(builtin=reg.catalog(),installed=sorted(ep.name for ep in reg.installed()))
+        print(json.dumps(dict(printers=catalog(adapters.registry()),cameras=catalog(cameras.registry())),indent=2))
+        return
+    if args.check and not args.config:
+        p.error('--check needs --config')
     if args.archive:
         args.history = True
     if bool(args.printer) != bool(args.serial):
         p.error('Provide --printer and --serial together')
-    frames = Frames(args.demo, enabled=not args.no_camera)
+    frames = Frames(args.demo, enabled=not (args.no_camera or args.no_thermal))
     monitor = None
     fleet = None
     try:
         if args.config:
-            fleet = Fleet.load(args.config,args.history)
+            fleet = Fleet.load(args.config,args.history,enable_cameras=not args.no_camera)
         elif args.printer:
             monitor = Local(dict(host=args.printer,serial=args.serial))
-    except (KeyError,TypeError,ValueError,OSError,AttributeError) as exc:
+        if args.check:
+            print('Validated',len(fleet.entries),'printer(s) and',len(fleet.cameras),'camera(s). No live checks performed.')
+            return
+    except (KeyError,TypeError,ValueError,OSError,AttributeError,ImportError) as exc:
         p.error("Check printer configuration, environment and session permissions (" + type(exc).__name__ + ")")
     stop = threading.Event()
     password = os.getenv('WORKSHOP_PREVIEW_PASSWORD') or getpass.getpass('Companion preview password: ')
@@ -297,7 +329,7 @@ def main(argv=None):
             httpd.fleet.start()
             if frames.enabled:
                 thread.start()
-            if history is not None:
+            if httpd.fleet.timelines or history is not None:
                 sampler = threading.Thread(target=httpd.fleet.run, args=(frames, stop), daemon=True)
                 sampler.start()
             print('Serving', *httpd.server_address, 'simulated' if args.demo else 'live mode',

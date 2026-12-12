@@ -1,5 +1,6 @@
 """Built-in adapters and the legacy Android projection. No vendor IDs in workshop.Reading."""
 import http.client
+from contracts import Profile, COMMON, ELEGOO_FIELDS
 import json
 import time
 from urllib.parse import urlsplit
@@ -29,19 +30,26 @@ def get_json(url, headers, body=None):
         conn.close()
 
 
+def http_options(options, spec):
+    validate(options,spec.required,spec.optional)
+    u = urlsplit(options['url'])
+    if (u.scheme not in ('http','https') or not u.hostname or u.username is not None
+            or u.query or u.fragment or u.path not in ('','/') or u.port==0):
+        raise ValueError('Use an HTTP origin without a path or user info')
+    key = secret(options,'api_key_env')
+    if 'api_key_env' in spec.required and not key:
+        raise ValueError('API key required')
+    return options['url'].rstrip('/'), {'X-Api-Key':key} if key else {}
+
+
 class Moonraker(Worker):
+    profile = Profile(COMMON+('layer','layers'),False,'http',('url',),('api_key_env',))
     query = '/printer/objects/query?webhooks=state&print_stats=state,info,print_duration&virtual_sdcard=progress&extruder=temperature,target&heater_bed=temperature,target'
 
     def __init__(self, options):
-        validate(options, ['url'], ['api_key_env'])
         super().__init__()
-        u = urlsplit(options['url'])
-        if (u.scheme not in ('http','https') or not u.hostname or u.username is not None
-                or u.query or u.fragment or u.path not in ('','/')):
-            raise ValueError('Use a Moonraker origin without a path or user info')
-        self.url = options['url'].rstrip('/') + self.query
-        key = secret(options,'api_key_env')
-        self.headers = {'X-Api-Key':key} if key else {}
+        base, self.headers = http_options(options,self.profile)
+        self.url = base + self.query
 
     def fetch(self):
         start = time.monotonic()
@@ -119,6 +127,7 @@ def legacy(sample):
 
 
 class Local:
+    profile = Profile(ELEGOO_FIELDS,False,'mqtt',('host','serial'),('password_env',))
     def __init__(self, options):
         from printer import PrinterMonitor
         validate(options,['host','serial'],['password_env'])
@@ -141,9 +150,14 @@ def cloud(options):
     return Cloud(options)
 
 
+cloud.profile = Profile(ELEGOO_FIELDS,False,'cloud',('session','serial'),('push',))
+
+
 def registry():
+    from octoprint_driver import OctoPrint
     reg = Registry()
     reg.register('elegoo-lan',Local)
     reg.register('elegoo-cloud',cloud)
     reg.register('moonraker',Moonraker)
+    reg.register('octoprint',OctoPrint)
     return reg

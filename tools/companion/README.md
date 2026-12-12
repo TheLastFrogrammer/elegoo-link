@@ -1,6 +1,12 @@
-# Link Workshop Companion 0.4 · Multi-printer preview
+# Link Workshop Companion 0.5 · Multi-printer preview
 
 Run the monitor on a desktop, home server or Raspberry Pi. The service can show several printers on one authenticated browser dashboard. Link Workshop Preview 0.105.13 continues to see the selected primary printer through Settings → Pi companion. Only that printer is associated with the optional FLIR stream. Monitoring is read-only. The phone still handles commands, uploads and the native printer camera.
+
+## Version 0.5
+
+Open **Recent prints** to review observed jobs and **Adapter details** to inspect supported fields. A disconnected printer ends the observed segment with a gap. Jobs and event cursors are held in memory. The optional SQLite archive retains measurements separately.
+
+See [Extending Link Workshop](INTERFACES.md) for the plugin package, local JSON bridge, sensor channels, per-printer cameras and event subscriptions.
 
 ## First run on Windows, macOS or Linux
 
@@ -64,6 +70,31 @@ python3 companion.py --config fleet.json --history --no-camera
 
 Once paired, compare temperatures, progress and layer with the official app while idle and printing. The host requests a distinct MQTT client identity and subscribes only over TLS. If the cloud offers only an insecure broker, rejects that identity or drops the connection, HTTPS report polling remains available. Set `"push": false` in the cloud options to use polling alone. A report older than 45 seconds becomes stale. A successful fetch alone cannot make old reports current. Cloud account rejection requires another sign-in and restart. Cloud data may be sparse and change-only, so check the printer directly before acting. This adapter does not log in to Agora RTM and cannot fix command disconnects.
 
+## OctoPrint with an optional independent camera
+
+Set OCTO_KEY in the service environment. Use a key with read access to printer and job status. Choose a trusted origin without a path. The adapter requests [printer state](https://docs.octoprint.org/en/main/api/printer.html) and [job status](https://docs.octoprint.org/en/main/api/job.html). It maps tool 0 to the primary nozzle by default. Set tool to a different integer index for your machine. Other tools appear as live channels. An idle report alone cannot confirm completion.
+
+```json
+{
+  "version": 2,
+  "primary": "bench",
+  "printers": [{
+    "id": "bench",
+    "driver": "octoprint",
+    "options": {"url": "https://octoprint.example", "api_key_env": "OCTO_KEY", "tool": 0},
+    "camera": {"driver": "http-still", "options": {"url": "https://camera.example/snapshot.jpg"}}
+  }]
+}
+```
+
+Replace the URLs and save as fleet.json. Remove the camera property if unused. Install Pillow for still cameras. Use --no-thermal to disable FLIR while leaving still cameras enabled.
+
+```sh
+python3 companion.py --drivers
+python3 companion.py --config fleet.json --check
+python3 companion.py --config fleet.json --history --no-thermal
+```
+
 ## Klipper / Moonraker and other adapters
 
 The included `fleet.example.json` combines two printers. Keep only the entries you use. Set `primary` to one of their IDs. Restart to apply changes. Use 1–32 entries. Choose stable lowercase IDs with letters, digits, hyphens or underscores. Options named with an `_env` suffix contain the **name** of an environment variable. Set its value in the host's service environment. Do not put secrets in fleet.json.
@@ -72,6 +103,7 @@ The included `fleet.example.json` combines two printers. Keep only the entries y
 | --- | --- | --- |
 | elegoo-cloud | session, serial | push (defaults to true) |
 | elegoo-lan | host, serial | password_env (defaults to WORKSHOP_LAN_PASSWORD) |
+| octoprint | url, api_key_env | tool (default 0) |
 | moonraker | url (origin only, including port) | api_key_env (omit for a trusted local client) |
 
 For a Moonraker-only installation no third-party Python packages are required. Prefer a trusted HTTPS endpoint when sending API keys. The monitor queries webhooks, print_stats, virtual_sdcard, extruder and heater_bed every five seconds. Layer values depend on the slicer's SET_PRINT_STATS_INFO support. Unsupported metrics stay blank. See [Moonraker queries](https://moonraker.readthedocs.io/en/latest/external_api/printer/) and [Klipper status fields](https://www.klipper3d.org/Status_Reference.html#print_stats).
