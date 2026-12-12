@@ -137,10 +137,11 @@ public final class CompanionHistoryActivity extends Activity {
             }
         }
         if (lines.isEmpty()) return;
-        LinearLayout card = ui.card(body, lines.size() == 1 && labels.length > 1
-                ? title + " · " + lines.get(0).name : title);
+        String heading = lines.size() == 1 && labels.length > 1
+                ? title + " · " + lines.get(0).name : title;
+        LinearLayout card = ui.card(body, null);
         ChartView chart = new ChartView(this, ui.ink, ui.muted, ui.dark ? 0xff2a3a40 : 0xffe1e6e6, ui.surface);
-        chart.set(title, unit, data.seconds, lines, offset == 5 ? 0 : Double.NaN, offset == 5 ? 100 : Double.NaN);
+        chart.set(heading, unit, data.seconds, lines, offset == 5 ? 0 : Double.NaN, offset == 5 ? 100 : Double.NaN);
         chart.clock(data.start);
         card.addView(chart, new LinearLayout.LayoutParams(-1, -2));
     }

@@ -37,7 +37,8 @@ public final class CompanionActivity extends Activity {
     private WorkshopUi ui;
     private LinearLayout page, printer, thermal, printerValues, thermalValues;
     private EditText address, secret;
-    private Button test, retry, add;
+    private Button test, retry, add, history;
+    private TextView historyHint;
     private TextView notice, state, printerState, job, nozzle, bed, thermalState, center, peak, cameraNote;
     private SegmentBar progress;
 
@@ -206,7 +207,8 @@ public final class CompanionActivity extends Activity {
         add = ui.button(thermal, "Add thermal camera", this::addCamera, true);
         LinearLayout options = ui.card(page, "Connection");
         ui.label(options, endpoint, 14, ui.muted, false);
-        ui.button(options, "Recent readings", () -> startActivity(new Intent(this, CompanionHistoryActivity.class)), false);
+        history = ui.button(options, "Recent readings", () -> startActivity(new Intent(this, CompanionHistoryActivity.class)), false);
+        historyHint = ui.label(options, "To see recent readings, start the Pi service with --history.", 14, ui.muted, false);
         ui.button(options, "Forget companion", this::confirmForget, false).setTextColor(ui.error);
         unavailable("Checking connection…", false);
     }
@@ -241,6 +243,8 @@ public final class CompanionActivity extends Activity {
     }
 
     void unavailable(String message, boolean failed) {
+        history.setVisibility(View.GONE);
+        historyHint.setVisibility(View.GONE);
         clearExpiry();
         canAdd = false;
         state.setTextColor(failed ? ui.error : ui.muted);
@@ -267,7 +271,10 @@ public final class CompanionActivity extends Activity {
     void render(JSONObject result) {
         clearExpiry();
         boolean demo = result.optBoolean("simulated", true);
-        state.setTextColor(demo ? ui.error : ui.teal);
+        boolean historyAvailable = result.optBoolean("history_enabled", true);
+        history.setVisibility(historyAvailable ? View.VISIBLE : View.GONE);
+        historyHint.setVisibility(historyAvailable ? View.GONE : View.VISIBLE);
+        state.setTextColor(ui.teal);
         state.setText(demo ? "Demo · simulated readings" : "Connected · read only");
         notice.setVisibility(View.GONE);
         retry.setVisibility(View.GONE);
@@ -322,9 +329,9 @@ public final class CompanionActivity extends Activity {
         canAdd = frames && !demo && !added;
         add.setVisibility(canAdd ? View.VISIBLE : View.GONE);
         cameraNote.setVisibility(frames && !demo ? View.VISIBLE : View.GONE);
-        if (added) cameraNote.setText("Available in Extra cameras.");
+        if (added) cameraNote.setText("Available in Added cameras.");
         if (canAdd && cameraNote.length() == 0)
-            cameraNote.setText("Add this stream to Extra cameras to watch it alongside your print.");
+            cameraNote.setText("Add this stream to Added cameras to watch it alongside your print.");
     }
 
     private void addCamera() {
@@ -336,12 +343,12 @@ public final class CompanionActivity extends Activity {
                 added = true;
                 canAdd = false;
                 add.setVisibility(View.GONE);
-                cameraNote.setText("Already in Extra cameras as " + c.name + ".");
+                cameraNote.setText("Already in Added cameras as " + c.name + ".");
                 return;
             }
         }
         if (cameras.size() >= 8) {
-            cameraNote.setText("Remove a camera in Extra cameras to make room.");
+            cameraNote.setText("Remove a camera in Added cameras to make room.");
             return;
         }
         ExtraCameras.Camera camera = new ExtraCameras.Camera();
@@ -360,7 +367,7 @@ public final class CompanionActivity extends Activity {
         added = true;
         canAdd = false;
         add.setVisibility(View.GONE);
-        cameraNote.setText("Pi thermal added to Extra cameras.");
+        cameraNote.setText("Pi thermal added to Added cameras.");
     }
 
     private void confirmForget() {

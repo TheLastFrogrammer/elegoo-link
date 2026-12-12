@@ -92,6 +92,10 @@ public class CompanionActivityTest {
         assertNotNull(visible("Add thermal camera"));
         assertNotNull(visible("Recent readings"));
         shot("live", 1080, 2340);
+        activity.render(data.put("history_enabled", false));
+        assertNull(visible("Recent readings"));
+        assertNotNull(visible("--history"));
+        data.put("history_enabled", true);
         data.getJSONObject("printer").put("state", "stale");
         data.getJSONObject("thermal").put("state", "stale");
         activity.render(data);

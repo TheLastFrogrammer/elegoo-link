@@ -222,6 +222,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route == '/v1/status':
             snapshot = status(self.server.frames, self.server.printer)
+            snapshot['history_enabled'] = self.server.history is not None
             self.send_bytes(json.dumps(snapshot, allow_nan=False).encode(), 'application/json')
             return
         if route not in ('/snapshot.jpg','/stream.mjpg','/raw.png','/thermal.json'):

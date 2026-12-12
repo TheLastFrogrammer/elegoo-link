@@ -41,7 +41,7 @@ Both layouts passed the ten local tests with Paho 1.x and 2.x, including a loopb
    ```
 
 3. Open **Pi companion** in Link Workshop, enter `100.80.10.20:8765` with your Pi's actual address and the companion password, then tap **Test and save**. The Android client supplies the username `workshop`. The dashboard should show simulated data.
-4. Once the camera is live, use **Add thermal camera**. For a manual MJPEG entry use `http://100.80.10.20:8765/stream.mjpg` with the same username and password. The stream shows colorized pixels. Use the raw image for pixel measurements.
+4. Once a physical camera is live, use **Add thermal camera**. The dashboard hides this action during simulation. For a manual MJPEG entry use `http://100.80.10.20:8765/stream.mjpg` with the same username and password. The stream shows colorized pixels. Use the raw image for pixel measurements.
 
 The server accepts a specific address assigned to the Pi. Android accepts private LAN IPv4 or VPN addresses in 100.64.0.0/10. Omit paths and hostnames when pairing. To change the port, set `--port` on the Pi and include the new port on the phone.
 
