@@ -73,7 +73,7 @@ public final class ProjectsActivity extends Activity {
         state.putString("screen", screen); state.putString("project", projectId); state.putString("part", partId); state.putString("role", roleFilter);
         state.putString("pickProject", pickProject); state.putString("pickPart", pickPart); state.putString("relink", relinkAsset); state.putString("export", exportAsset);
     }
-    @Override protected void onDestroy() { worker.shutdown(); super.onDestroy(); }
+    @Override protected void onDestroy() { generation++; galleryWorker.shutdownNow(); worker.shutdown(); super.onDestroy(); }
     /** Back goes up one screen (part to parts, project to the list) before it leaves. */
     private void back() {
         if (screen.equals(PART)) { screen = PARTS; render(); }
@@ -102,6 +102,7 @@ public final class ProjectsActivity extends Activity {
 
     private void render() {
         if (book == null) return;
+        generation++;
         content.removeAllViews();
         Projects.Project project = project();
         if (!screen.equals(HOME) && !screen.equals(UNASSIGNED) && !screen.equals(ARCHIVED) && project == null) screen = HOME;
@@ -115,9 +116,117 @@ public final class ProjectsActivity extends Activity {
         }
     }
 
+    private final ExecutorService galleryWorker = Executors.newSingleThreadExecutor();
+    private final android.util.LruCache<String, Bitmap> pictures = new android.util.LruCache<String, Bitmap>(6*1024*1024) {
+        @Override protected int sizeOf(String key, Bitmap b) { return b.getByteCount(); }
+    };
+    private volatile int generation;
+
+    /** Group by actual attachment, including the project-level group. Never infer a model revision from a name. */
+    static Map<String,List<Projects.Asset>> groups(Projects.Book book, Projects.Project p) {
+        Map<String,List<Projects.Asset>> out = new LinkedHashMap<>();
+        for (Projects.Attachment link : p.attachments) {
+            Projects.Asset a = book.asset(link.assetId);
+            if (a == null || !a.storage.equals(Projects.MANAGED) ||
+                    !(a.sliceable() || a.gcode() || a.role.equals("image"))) continue;
+            out.computeIfAbsent(link.partId, id -> new ArrayList<>()).add(a);
+        }
+        return out;
+    }
+
+    private void gallery(LinearLayout parent, Projects.Project p, int limit) {
+        Map<String,List<Projects.Asset>> groups = groups(book, p);
+        if (groups.isEmpty()) return;
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        LinearLayout strip = new LinearLayout(this);
+        scroll.addView(strip);
+        parent.addView(scroll, new LinearLayout.LayoutParams(-1,-2));
+        int count = 0;
+        for (Map.Entry<String,List<Projects.Asset>> entry : groups.entrySet()) {
+            Projects.Part part = p.part(entry.getKey());
+            List<Projects.Asset> files = entry.getValue();
+            int slices = 0, models = 0;
+            for (Projects.Asset a : files) {
+                if (a.gcode()) slices++;
+                if (a.sliceable()) models++;
+            }
+            for (Projects.Asset a : files) {
+                if (count++ >= limit) {
+                    ui.button(strip, "All files", () -> { projectId = p.id; roleFilter = ""; screen = FILES; render(); }, false);
+                    return;
+                }
+                LinearLayout tile = new LinearLayout(this);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(ui.dp(142),-2);
+                layout.rightMargin = ui.dp(10); layout.topMargin = ui.dp(10);
+                strip.addView(tile,layout);
+                android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+                bg.setColor(ui.button); bg.setCornerRadius(ui.dp(14));
+                tile.setBackground(withRipple(bg));
+                tile.setPadding(ui.dp(9),ui.dp(6),ui.dp(9),ui.dp(10));
+                String ext = ModelSites.extension(a.name);
+                FrameLayout frame = new FrameLayout(this);
+                tile.addView(frame,new LinearLayout.LayoutParams(-1,ui.dp(92)));
+                TextView fallback = new TextView(this);
+                fallback.setText(ext.toUpperCase(Locale.ROOT)); fallback.setTextColor(ui.teal);
+                fallback.setGravity(android.view.Gravity.CENTER); fallback.setTextSize(18);
+                frame.addView(fallback);
+                ImageView image = new ImageView(this);
+                frame.addView(image);
+                loadPicture(a, ext, image, fallback);
+                String group = part == null ? "Project files" : part.name;
+                TextView title = ui.label(tile, a.name, 13, ui.ink, true);
+                title.setMaxLines(2); title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                TextView subtitle = ui.label(tile, group, 12, ui.muted, false);
+                subtitle.setMaxLines(1); subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                String detail = a.sliceable() ? slices + (slices == 1 ? " slice" : " slices") :
+                        a.gcode() ? models + (models == 1 ? " model" : " models") : "Image";
+                ui.label(tile, detail, 12, ui.teal, true);
+                tile.setContentDescription(a.name + ", " + group + ", " + detail + ". View files");
+                tile.setOnClickListener(v -> inspectGroup(p, group, a, files));
+            }
+        }
+    }
+
+    private void loadPicture(Projects.Asset a, String ext, ImageView image, TextView fallback) {
+        File file = Projects.managedFile(dir,a);
+        String key = a.id + "/" + a.sha256 + "/" + ext;
+        int request = generation;
+        galleryWorker.execute(() -> {
+            if (request != generation) return;
+            Bitmap found = pictures.get(key);
+            if (found == null) {
+                found = ProjectThumb.read(file,ext);
+                if (found == null) return;
+                pictures.put(key,found);
+            }
+            Bitmap result = found;
+            main.post(() -> {
+                if (request != generation || isDestroyed()) return;
+                image.setImageBitmap(result);
+                fallback.setVisibility(View.GONE);
+            });
+        });
+    }
+
+    private void inspectGroup(Projects.Project p, String group, Projects.Asset selected, List<Projects.Asset> files) {
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        List<Projects.Asset> ordered = new ArrayList<>(files);
+        ordered.remove(selected); ordered.add(0,selected);
+        for (Projects.Asset a : ordered) {
+            labels.add((a.gcode() ? "Preview  ·  " : a.sliceable() ? "Slice  ·  " : "View  ·  ") + a.name);
+            actions.add(() -> open(a));
+        }
+        labels.add("All project files");
+        actions.add(() -> { projectId = p.id; roleFilter = ""; screen = FILES; render(); });
+        new AlertDialog.Builder(this).setTitle(group).setItems(labels.toArray(new String[0]),
+                (d,i) -> actions.get(i).run()).setNegativeButton("Close",null).show();
+    }
+
     private void home(boolean archived) {
         A11y.heading(ui.label(content, archived ? "Archived projects" : "Projects", 22, ui.ink, true));
-        ui.label(content, archived ? "Projects put away. Open one to bring it back." : "Plan what you are making: its parts (even before they have a model), how many of each, and the files and links that belong to it.", 13, ui.muted, false);
+        ui.label(content, archived ? "Projects put away. Open one to bring it back." : "Tap a project for progress or a file to see models and slices grouped by part.", 13, ui.muted, false);
         if (!archived) { LinearLayout row = ui.row(content); ui.rowButton(row, "New project", this::newProject, true); ui.rowButton(row, "Import a project…", this::importPick, false); }
         int shown = 0;
         for (Projects.Project p : book.projects) {
@@ -127,6 +236,7 @@ public final class ProjectsActivity extends Activity {
             int[] done = p.printedProgress();
             ui.label(card, status(p) + (done[1] > 0 ? " · " + done[0] + " / " + done[1] + " printed parts accepted" : "") + "\n" + summary(p), 13, ui.muted, false);
             if (!p.description.isEmpty()) { TextView d = ui.label(card, p.description, 13, ui.ink, false); d.setMaxLines(2); d.setEllipsize(android.text.TextUtils.TruncateAt.END); }
+            gallery(card, p, 6);
             String id = p.id;
             // The whole card opens the project (no separate Open button).
             card.setOnClickListener(v -> { projectId = id; screen = OVERVIEW; render(); });
@@ -202,6 +312,7 @@ public final class ProjectsActivity extends Activity {
 
     private void overview(Projects.Project p) {
         progressCard(p);
+        gallery(content, p, 16);
         List<Step> steps = steps(book, p);
         if (!steps.isEmpty()) nextBanner(p, steps.get(0));
         if (steps.size() > 1) {

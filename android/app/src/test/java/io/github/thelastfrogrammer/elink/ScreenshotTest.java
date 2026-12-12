@@ -118,9 +118,27 @@ public class ScreenshotTest {
                 + "{\"tray_id\":3,\"filament_type\":\"\",\"filament_color\":\"\"}]}]}");
             Method render = MainActivity.class.getDeclaredMethod("render"); render.setAccessible(true);
             Method page = MainActivity.class.getDeclaredMethod("selectPage", int.class); page.setAccessible(true);
-            String[] names = {"print", "printer", "files", "history", "settings"};
+            String[] names = {"print", "printer", "files", "history", "settings", "temps", "path"};
             for (int i = 0; i < names.length; i++) {
-                page.invoke(activity, i); render.invoke(activity);
+                page.invoke(activity, i < 5 ? i : 0); render.invoke(activity);
+                if (i >= 5) {
+                    Field field = MainActivity.class.getDeclaredField("modes"); field.setAccessible(true);
+                    android.widget.LinearLayout modes = (android.widget.LinearLayout)field.get(activity);
+                    if (i == 5) {
+                        service.recorder = new PrintRecorder(new File(context.getFilesDir(),"live-" + theme));
+                        for (int m = 0; m < 30; m++) {
+                            JSONObject sample = printing();
+                            sample.getJSONObject("extruder").put("temperature",Math.min(220,23+m*40));
+                            sample.getJSONObject("heater_bed").put("temperature",Math.min(60,23+m*6));
+                            service.recorder.update(1760000000000L+m*60000L,sample,"cloud","Bedroom");
+                        }
+                    }
+                    View control = modes.getChildAt(i == 5 ? 2 : 1);
+                    control.performClick();
+                    Thread.sleep(300); org.robolectric.shadows.ShadowLooper.idleMainLooper();
+                    org.junit.Assert.assertTrue(control.isSelected());
+                    if (i == 6) context.getSharedPreferences("workshop-settings",0).edit().remove("printPreview").commit();
+                }
                 View root = activity.getWindow().getDecorView();
                 root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
                 root.layout(0, 0, width, height);

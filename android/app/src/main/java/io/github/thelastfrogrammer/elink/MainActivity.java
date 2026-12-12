@@ -152,10 +152,14 @@ public final class MainActivity extends Activity {
     private TextView doneText, statElapsed, statRemaining, statLayer, monitorBadge, printNotes;
     private LinearLayout statsRow;
     private Button printLight;
-    /** "This print so far": the running print's temperatures from its recording, redrawn at most once a minute. */
+    /** "This print so far": the running print's temperatures from its recording, redrawn at most every 15 seconds. */
     private TextView guardianLearned; private Button guardianForget;
     private LinearLayout guardianCard, guardianButtons; private ImageView guardianImage; private TextView guardianText; private android.graphics.Bitmap guardianShown;
-    private LinearLayout telemetryCard; private ChartView telemetryChart; private long telemetryAt; private String telemetryFor = "";
+    private LinearLayout modes, telemetryCard;
+    private TextView waitingForChart, cameraUnavailable;
+    private boolean heatMode;
+    private int selectedMode = -1;
+    private ChartView telemetryChart; private long telemetryAt; private String telemetryFor = "";
     private boolean monitorCameraTried, traysOpen;
     private String jobThumbAsked = "", jobThumbKey = "";
     private TextView title, detail, controlSource, tileNozzle, tileBed, tileChamber;
@@ -440,7 +444,32 @@ public final class MainActivity extends Activity {
         latestScroll = new android.widget.HorizontalScrollView(this); latestScroll.setHorizontalScrollBarEnabled(false); latestScroll.setVisibility(View.GONE);
         latestStrip = new LinearLayout(this); latestStrip.setOrientation(LinearLayout.HORIZONTAL); latestScroll.addView(latestStrip);
         LinearLayout.LayoutParams latestAt = new LinearLayout.LayoutParams(-1, -2); latestAt.topMargin = dp(8); hero.addView(latestScroll, latestAt);
-        LinearLayout.LayoutParams cameraAt = new LinearLayout.LayoutParams(-1, -2); cameraAt.topMargin = dp(12); hero.addView(monitorCamera, cameraAt);
+        LinearLayout.LayoutParams cameraAt = new LinearLayout.LayoutParams(-1, -2); cameraAt.topMargin = dp(12); modes = row(hero);
+        rowButton(modes, "Camera", () -> choosePreview(false), false);
+        rowButton(modes, "Toolpath", () -> choosePreview(true), false);
+        rowButton(modes, "Temps", () -> {
+            heatMode = true;
+            if (selectedMode == 0) monitorCameraTried = false;
+            render();
+        }, false).setContentDescription("Temperature history");
+        if (getResources().getConfiguration().fontScale <= 1.45f && getResources().getConfiguration().screenWidthDp >= 330) {
+            modes.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = 0; i < 3; i++) {
+                Button b = (Button) modes.getChildAt(i);
+                b.setTextSize(13);
+                b.setPadding(dp(2), dp(6), dp(2), dp(6));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+                lp.leftMargin = i == 0 ? 0 : dp(4);
+                b.setLayoutParams(lp);
+            }
+        }
+        cameraUnavailable = label(hero, "Camera unavailable. Check the printer connection or select another view.", 13, MUTED, false);
+        hero.addView(monitorCamera, cameraAt);
+        // Keep the working area above secondary details and recorded pictures.
+        for (View detailView : new View[]{printNotes, fileSource, latestScroll}) {
+            hero.removeView(detailView);
+            hero.addView(detailView);
+        }
         // Quick actions: they only navigate or open a screen, never send a printer command. render() shows the ones that fit the state.
         // Row 1 while printing: Live toolpath and Camera. Idle and connected: Slice a model and Camera. Row 2: Print again (idle, with history) and Print recordings.
         // These rows are holders now: render() keeps their buttons' state, and the Print tab's list rows below mirror them.
@@ -488,7 +517,10 @@ public final class MainActivity extends Activity {
         navCanvas = navRow(nav, "CANVAS filament", "", () -> openSection(filamentSection));
         navRefresh = navRow(nav, "Refresh status", "", () -> refresh.performClick());
         // This print so far: its temperatures from the recording, as on the recording's own page (touch to read values).
-        telemetryCard = card(null);
+        telemetryCard = new LinearLayout(this);
+        telemetryCard.setOrientation(LinearLayout.VERTICAL);
+        hero.addView(telemetryCard, hero.indexOfChild(monitorCamera) + 1, new LinearLayout.LayoutParams(-1, -2));
+        waitingForChart = label(telemetryCard, "", 13, MUTED, false);
         cardHeader(telemetryCard, "This print so far", "All charts ›", () -> graphs.performClick());
         telemetryChart = new ChartView(this, INK, MUTED, TRACK, SURFACE); telemetryCard.addView(telemetryChart, new LinearLayout.LayoutParams(-1, -2));
         telemetryCard.setVisibility(View.GONE);
@@ -2788,6 +2820,8 @@ public final class MainActivity extends Activity {
     private boolean toolpathPreviewOn() { return "toolpath".equals(settings.getString("printPreview", "camera")); }
     private void openLiveToolpath() { startActivity(new Intent(this, GcodeViewerActivity.class).putExtra(GcodeViewerActivity.EXTRA_FOLLOW, true)); }
     private void choosePreview(boolean toolpath) {
+        heatMode = false;
+        if (toolpathPreviewOn() && !toolpath) monitorCameraInfo.setText("");
         settings.edit().putString("printPreview", toolpath ? "toolpath" : "camera").putBoolean("printCameraHidden", false).apply();
         if (toolpath && (cameraPlayer != null || cloudVideo != null || extraFeed != null) && opened[PRINT] != cameraSection) stopCamera();
         if (!toolpath) { toolpathPreview.release(); monitorCameraTried = false; }
@@ -3025,7 +3059,7 @@ public final class MainActivity extends Activity {
         long now = System.currentTimeMillis(); if (now - traysAskedAt < 30_000) return;
         traysAskedAt = now; printer.refreshTrays();
     }
-    /** On the History tab, ask for the print history and storage once when there are none: reads, at most once a minute. */
+    /** On the History tab, ask for the print history and storage once when there are none: reads, at most every 15 seconds. */
     private long historyAutoAt;
     private void autoLoadHistory() {
         if (page != HISTORY || printer == null || !printer.canQuery() || !(printer.ready() || settings.getBoolean("cloudControlUnderstood", false))) return;
@@ -3034,7 +3068,7 @@ public final class MainActivity extends Activity {
         if (printer.history.length() == 0) printer.loadHistory();
         if (printer.disk.length() == 0) printer.loadDisk();
     }
-    /** On the Files tab, ask for the printer's file list when there is none (or it is out of date): a read, at most once a minute. */
+    /** On the Files tab, ask for the printer's file list when there is none (or it is out of date): a read, at most every 15 seconds. */
     private long filesAutoAt;
     private void autoLoadFiles() {
         if (page != FILES || printer == null || !printer.canQuery() || printer.busy(Cc2Codec.FILES) || printer.filesFresh()) return;
@@ -3374,10 +3408,26 @@ public final class MainActivity extends Activity {
         // Camera below the controls while printing. It starts by itself only after the user started it here once, and only while this tab is on screen.
         boolean cloudCameraOk = !ready && printer != null && printer.cloudSignedIn && !printer.cloudSerial.isEmpty() && printer.cloudOnline == 1;
         ExtraCameras.Camera addedSource = monitorExtra();
-        boolean toolpathShown = inJobNow && printer != null && toolpathPreviewOn();
-        boolean showCamera = !toolpathShown && inJobNow && (ready || cloudCameraOk || addedSource != null);
+        if (!inJobNow) heatMode = false;
+        modes.setVisibility(inJobNow ? View.VISIBLE : View.GONE);
+        int mode = heatMode ? 2 : toolpathPreviewOn() ? 1 : 0;
+        if (mode != selectedMode) {
+            selectedMode = mode;
+            for (int i = 0; i < 3; i++) {
+                Button b = (Button) modes.getChildAt(i);
+                b.setSelected(i == mode);
+                b.setTextColor(i == mode ? (dark ? 0xff00201c : Color.WHITE) : TEAL);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setCornerRadius(dp(12));
+                bg.setColor(i == mode ? TEAL : BUTTON);
+                b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33000000), bg, null));
+            }
+        }
+        boolean toolpathShown = inJobNow && printer != null && mode == 1;
+        boolean showCamera = mode == 0 && inJobNow && (ready || cloudCameraOk || addedSource != null);
         ((View) monitorSourceButton.getParent()).setVisibility(extraCount > 0 && !toolpathShown ? View.VISIBLE : View.GONE);
         monitorSourceButton.setText("Camera: " + (addedSource == null ? "the printer's" : addedSource.name) + " ▾");
+        cameraUnavailable.setVisibility(inJobNow && mode == 0 && !showCamera ? View.VISIBLE : View.GONE);
         monitorCamera.setVisibility(showCamera || toolpathShown ? View.VISIBLE : View.GONE);
         boolean cameraSectionOpen = opened[PRINT] == cameraSection;   // its own Start camera keeps the stream when nothing prints
         if (page == PRINT && (cameraPlayer != null || cloudVideo != null || extraFeed != null) && !showCamera && !cameraSectionOpen) stopCamera();
@@ -3394,14 +3444,14 @@ public final class MainActivity extends Activity {
             monitorImage.setVisibility(View.GONE); monitorFrame.setVisibility(View.VISIBLE);
             toolpathPreview.update(printer);
             monitorBadge.setText(toolpathPreview.drawing() ? "● Live toolpath" : "Toolpath");
-            monitorCameraInfo.setText(toolpathPreview.note()); monitorCameraInfo.setTextColor(MUTED);
+            monitorCameraInfo.setText(toolpathPreview.note()); monitorCameraInfo.setVisibility(View.VISIBLE); monitorCameraInfo.setTextColor(MUTED);
         } else if (toolpathPreview != null) {
             toolpathPreview.release();
             if (monitorCameraInfo.getText().toString().equals(toolpathPreview.note())) monitorCameraInfo.setText("");
         }
         snapshotChip.setVisibility(toolpathShown ? View.GONE : View.VISIBLE);
         fullChip.setContentDescription(toolpathShown ? "Open Live toolpath" : "Show the camera full screen");
-        monitorCameraStart.setText(toolpathShown ? "Show the camera" : monitorCameraStart.getText());
+        monitorCameraStart.setVisibility(toolpathShown ? View.GONE : View.VISIBLE);
         monitorHide.setText(toolpathShown ? "Hide preview" : "Hide camera"); monitorShow.setText(toolpathShown ? "Show preview" : "Show camera");
         boolean missingVideo = !toolpathShown && cloud && !ownCamera && addedSource == null && cloudVideo == null && CloudVideo.emptyStreak(printer.cloudSerial) >= 2;
         cameraRecovery.setVisibility(missingVideo ? View.VISIBLE : View.GONE);
@@ -3416,7 +3466,9 @@ public final class MainActivity extends Activity {
         graphs.setText("Print recordings");
         PrintRecorder.Recording recordingNow = printer == null || printer.recorder == null ? null : printer.recorder.current();
         picturesNow.setVisibility(inJobNow && recordingNow != null ? View.VISIBLE : View.GONE);
-        renderTelemetry(inJobNow ? recordingNow : null);
+        telemetryCard.setVisibility(heatMode ? View.VISIBLE : View.GONE);
+        if (heatMode) renderTelemetry(recordingNow);
+        else if (recordingNow == null) telemetryFor = "";
         renderFileSource(inJobNow, printFile);
         renderLatestPictures(inJobNow ? recordingNow : null);
         GuardianRun guard = printer == null ? null : printer.guardian;
@@ -4395,11 +4447,17 @@ public final class MainActivity extends Activity {
         if (row.getChildCount() > 0) layout.leftMargin = dp(8);
         row.addView(button, layout); return button;
     }
-    /** The running print's temperatures, read from its recording off the main thread, at most once a minute (or when the print changes). */
+    /** The running print's temperatures, read from its recording off the main thread, at most every 15 seconds (or when the print changes). */
     private void renderTelemetry(PrintRecorder.Recording recording) {
-        if (recording == null) { telemetryCard.setVisibility(View.GONE); telemetryFor = ""; return; }
+        if (recording == null || !recording.id.equals(telemetryFor)) {
+            telemetryChart.setVisibility(View.GONE);
+            waitingForChart.setVisibility(View.VISIBLE);
+            waitingForChart.setText(recording == null ? "No recording for this print. Current temperatures are below." : "Reading temperature history…");
+            telemetryFor = "";
+            if (recording == null) return;
+        }
         long now = android.os.SystemClock.elapsedRealtime();
-        if (recording.id.equals(telemetryFor) && now - telemetryAt < 60_000) return;
+        if (recording.id.equals(telemetryFor) && now - telemetryAt < 15_000) return;
         telemetryFor = recording.id; telemetryAt = now;
         boolean darkChart = dark;
         checks.execute(() -> {
@@ -4407,7 +4465,12 @@ public final class MainActivity extends Activity {
             List<double[]> read = rows;
             main.post(() -> {
                 if (isDestroyed() || !recording.id.equals(telemetryFor)) return;
-                if (read.size() < 2) { telemetryCard.setVisibility(View.GONE); return; }
+                if (read.size() < 2) {
+                    telemetryChart.setVisibility(View.GONE);
+                    waitingForChart.setVisibility(View.VISIBLE);
+                    waitingForChart.setText("Waiting for two temperature samples…");
+                    return;
+                }
                 // The recording page's palette (validated for both themes): nozzle blue, bed orange, chamber aqua; dashed lines are targets.
                 int blue = darkChart ? 0xff3987e5 : 0xff2a78d6, orange = darkChart ? 0xffd95926 : 0xffeb6834, aqua = darkChart ? 0xff199e70 : 0xff149a69;
                 double[] t = RecordingsActivity.column(read, "elapsed_s");
@@ -4416,7 +4479,7 @@ public final class MainActivity extends Activity {
                     new ChartView.Series("Bed", orange, RecordingsActivity.column(read, "bed_c"), false), new ChartView.Series("Bed target", orange, RecordingsActivity.column(read, "bed_target_c"), true),
                     new ChartView.Series("Chamber", aqua, RecordingsActivity.column(read, "chamber_c"), false)), Double.NaN, Double.NaN);
                 if (recording.start > 0) telemetryChart.clock(recording.start);
-                telemetryCard.setVisibility(View.VISIBLE);
+                waitingForChart.setVisibility(View.GONE); telemetryChart.setVisibility(View.VISIBLE);
             });
         });
     }

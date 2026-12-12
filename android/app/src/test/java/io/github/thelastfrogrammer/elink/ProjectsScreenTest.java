@@ -57,12 +57,44 @@ public class ProjectsScreenTest {
         return null;
     }
     private static void shot(Activity activity, String name) throws Exception {
-        String dir = System.getProperty("screenshots", ""); if (dir.isEmpty()) return;
+        String dir = System.getProperty("screenshots", "");
+        if (dir.isEmpty()) dir = System.getenv("WORKSHOP_SCREEN_DIR");
+        if (dir == null || dir.isEmpty()) return;
         View root = activity.getWindow().getDecorView();
         root.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2340, View.MeasureSpec.EXACTLY)); root.layout(0, 0, 1080, 2340);
         Bitmap bitmap = Bitmap.createBitmap(1080, 2340, Bitmap.Config.ARGB_8888); root.draw(new Canvas(bitmap));
         File file = new File(new File(dir, "projects"), name); file.getParentFile().mkdirs();
         try (FileOutputStream out = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }
+    }
+
+    @Test public void galleryUsesPartLinksAndRendersLocalGeometry() throws Exception {
+        File dir = new File(RuntimeEnvironment.getApplication().getFilesDir(),"projects");
+        Projects.Book book = new Projects.Book();
+        Projects.Project p = book.create("Desk organiser",1);
+        Projects.Part tray = book.addPart(p,"Tray", Projects.PRINTED,1,1);
+        Projects.Part lid = book.addPart(p,"Lid", Projects.PRINTED,1,1);
+        String mesh = "solid tray\n";
+        String[] points = {"0 0 0","3 0 0","3 2 0","0 2 0","0 0 1","3 0 1","3 2 1","0 2 1"};
+        for (int i : new int[]{0,1,5,0,5,4,1,2,6,1,6,5,4,5,6,4,6,7}) mesh += "vertex " + points[i] + "\n";
+        Projects.Asset model = book.adopt(Projects.copyIn(dir,new ByteArrayInputStream(mesh.getBytes()),"Tray.stl",null,1));
+        Projects.Asset slice = book.adopt(Projects.copyIn(dir,new ByteArrayInputStream("; test".getBytes()),"Tray_PLA.gcode",null,1));
+        Projects.Asset other = book.adopt(Projects.copyIn(dir,new ByteArrayInputStream("malformed".getBytes()),"Tray-old.stl",null,1));
+        book.attach(p,model.id,tray.id); book.attach(p,slice.id,tray.id); book.attach(p,other.id,lid.id);
+        assertEquals(java.util.Arrays.asList(model,slice), ProjectsActivity.groups(book,p).get(tray.id));
+        assertNull(ProjectThumb.read(Projects.managedFile(dir,other),"stl"));
+        Bitmap thumb = ProjectThumb.read(Projects.managedFile(dir,model),"stl");
+        assertNotNull(thumb);
+        assertTrue(thumb.getPixel(120,120) != 0);
+        Projects.save(dir,book);
+        ProjectsActivity screen = Robolectric.buildActivity(ProjectsActivity.class).setup().get();
+        settle();
+        View root = screen.getWindow().getDecorView();
+        assertTrue(texts(root).contains("1 slice"));
+        shot(screen,"gallery.png");
+        tappable(root,"Tray.stl").performClick();
+        android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals(3, dialog.getListView().getCount());
+        assertTrue(dialog.getListView().getItemAtPosition(1).toString().contains("Tray_PLA.gcode"));
     }
 
     @Test public void aPlannedProjectShowsItsPartsAndSharedFile() throws Exception {
