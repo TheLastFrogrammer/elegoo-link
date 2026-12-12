@@ -130,6 +130,36 @@ public class FailureHistoryScreensTest {
         r.activity.finish();
     }
 
+    @Test @Config(sdk = 34, qualifiers = "w340dp-h740dp-xhdpi")
+    public void compactControlsPrecedeTallStatsAndDismissStaysDismissed() throws Exception {
+        RuntimeEnvironment.setFontScale(1.35f);
+        try {
+            Rig r = rig("dark", 2); tab(r.activity, 0);
+            r.service.feedback = CloudControl.CONTROL_DISCONNECTED; render(r.activity);
+            ViewGroup hero = (ViewGroup) item(r.activity, "heroCard");
+            View actions = item(r.activity, "printRow");
+            assertTrue(hero.indexOfChild(actions) >= 0 && hero.indexOfChild(actions) < hero.indexOfChild(item(r.activity,"statsRow")));
+            assertEquals(android.widget.LinearLayout.HORIZONTAL, ((android.widget.LinearLayout)actions).getOrientation());
+            item(r.activity,"feedback").performClick();
+            render(r.activity);
+            assertEquals(View.GONE, item(r.activity,"commandHelp").getVisibility());
+            assertEquals(View.GONE, item(r.activity,"feedback").getVisibility());
+            r.activity.finish();
+        } finally { RuntimeEnvironment.setFontScale(1f); }
+    }
+
+    @Test public void latestSliceOpensInspectionWithoutUploading() throws Exception {
+        Rig r = rig("light", 1);
+        File file = new File(SliceStore.directory(r.activity), "review.gcode");
+        try (FileOutputStream out = new FileOutputStream(file)) { out.write("; sample\nG1 X10 Y20\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+        tab(r.activity, 2);
+        ((ViewGroup)item(r.activity,"quickSliceItems")).getChildAt(0).performClick();
+        assertTrue(r.service.importing || r.service.selectedFile != null);
+        assertFalse(r.service.uploadsPending());
+        assertEquals(View.VISIBLE, item(r.activity,"fileDetails").getVisibility());
+        r.activity.finish();
+    }
+
     @Test public void printerChangeDropsOldHistoryAndThumbnails() throws Exception {
         Rig r = rig("dark", 1);
         r.service.thumbnails.put("local/Benchy.gcode", "old");

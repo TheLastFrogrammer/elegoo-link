@@ -243,12 +243,18 @@ public final class MainActivity extends Activity {
         }
         feedback.setMinHeight(dp(48)); feedback.setGravity(Gravity.CENTER_VERTICAL);
         A11y.polite(feedback); A11y.clickLabel(feedback, "Dismiss message"); feedback.setVisibility(View.GONE);
-        feedback.setOnClickListener(v -> { dismissedFeedback = feedback.getText().toString(); feedback.setVisibility(View.GONE); commandHelp.setVisibility(View.GONE); });
+        feedback.setOnClickListener(v -> { dismissedFeedback = lastNotice; feedback.setVisibility(View.GONE); commandHelp.setVisibility(View.GONE); });
         LinearLayout.LayoutParams bannerLayout = new LinearLayout.LayoutParams(-1, -2); bannerLayout.topMargin = dp(8); content.addView(feedback, bannerLayout);
         commandHelp = new LinearLayout(this); commandHelp.setOrientation(LinearLayout.HORIZONTAL);
         content.addView(commandHelp, new LinearLayout.LayoutParams(-1, -2));
-        rowButton(commandHelp, "Check status", () -> { if (printer != null && printer.usingCloud()) printer.cloudVisible(true); }, false);
-        rowButton(commandHelp, "Command log", this::commandLog, false);
+        rowButton(commandHelp, largeText ? "Refresh" : "Check status", () -> {
+            if (printer != null && printer.usingCloud()) {
+                printer.cloudVisible(true);
+                android.widget.Toast.makeText(this, "Checking status only. No command repeated.", android.widget.Toast.LENGTH_SHORT).show();
+            }
+        }, false).setContentDescription("Refresh printer status without repeating the command");
+        rowButton(commandHelp, largeText ? "Log" : "Command log", this::commandLog, false).setContentDescription("Open command log");
+        if (getResources().getConfiguration().fontScale <= 1.6f) pairActions(commandHelp);
         commandHelp.setVisibility(View.GONE);
         // Bottom navigation.
         LinearLayout navigation = new LinearLayout(this); navigation.setOrientation(LinearLayout.HORIZONTAL); navigation.setBackgroundColor(NAV); navigation.setElevation(dp(8));
@@ -404,7 +410,7 @@ public final class MainActivity extends Activity {
         jobBar = new SegmentBar(this, TEAL, TRACK); // the percentage above says it
         LinearLayout.LayoutParams barLayout = new LinearLayout.LayoutParams(-1, dp(10)); barLayout.topMargin = dp(12); hero.addView(jobBar, barLayout); jobBar.setVisibility(View.GONE);
         // Elapsed, remaining and layer as three small tiles under the bar.
-        statsRow = new LinearLayout(this); statsRow.setOrientation(getResources().getConfiguration().fontScale >= 1.5f ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        statsRow = new LinearLayout(this); statsRow.setOrientation(compactDashboard() ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams statsLayout = new LinearLayout.LayoutParams(-1, -2); statsLayout.topMargin = dp(12); hero.addView(statsRow, statsLayout); statsRow.setVisibility(View.GONE);
         statElapsed = stat(statsRow, "Elapsed", 0); statRemaining = stat(statsRow, "Remaining", dp(8)); statLayer = stat(statsRow, "Layer", dp(8));
         // Pause / Resume and Stop sit with the job they act on; each still asks first.
@@ -413,7 +419,14 @@ public final class MainActivity extends Activity {
         resume = rowButton(printRow, "Resume", () -> confirmCommand("Resume the print? Check why the printer paused first.", Cc2Codec.RESUME), true);
         stop = rowButton(printRow, "Stop", () -> confirmCommand("Stop the current print? It cannot be resumed.", Cc2Codec.STOP), false); stop.setTextColor(ERROR);
         // The chamber light beside them while a print runs, when the printer reports it: one tap sends one command, as Light on/off below.
-        printLight = rowButton(printRow, "Light on", () -> light(!lightIsOn), false); printLight.setVisibility(View.GONE);
+        boolean compact = compactDashboard();
+        if (compact) {
+            // Keep Pause/Resume and Stop above the fold even when the stat tiles stack.
+            hero.removeView(printRow);
+            hero.addView(printRow, hero.indexOfChild(statsRow));
+            if (getResources().getConfiguration().fontScale <= 1.6f) pairActions(printRow);
+        }
+        printLight = rowButton(compact ? row(hero) : printRow, "Light on", () -> light(!lightIsOn), false); printLight.setVisibility(View.GONE);
         faults = A11y.assertive(label(hero, "", 14, ERROR, true));
         meshProgress = button(hero, "View bed mesh", () -> startActivity(new Intent(this, BedMeshActivity.class)));
         meshProgress.setVisibility(View.GONE);
@@ -506,11 +519,12 @@ public final class MainActivity extends Activity {
         // Printer: what can be done now and Emergency stop on its front page, then one section per kind of control.
         currentSection = fronts[PRINTER];
         LinearLayout status = card(null);
+        A11y.heading(label(status, "Printer status", 13, MUTED, true));
         machineState = A11y.heading(label(status, "", 19, INK, true));
         machineJob = label(status, "", 14, INK, false);
         machineJob.setMaxLines(2); machineJob.setEllipsize(android.text.TextUtils.TruncateAt.END);
         machineTiles = row(status);
-        if (getResources().getConfiguration().fontScale >= 1.3f || getResources().getConfiguration().screenWidthDp < 355) machineTiles.setOrientation(LinearLayout.VERTICAL);
+        if (compactDashboard()) machineTiles.setOrientation(LinearLayout.VERTICAL);
         machineNozzle = stat(machineTiles, "Nozzle", 0);
         machineBed = stat(machineTiles, "Bed", dp(6));
         machineChamber = stat(machineTiles, "Chamber", dp(6));
@@ -518,6 +532,10 @@ public final class MainActivity extends Activity {
         printerFix = rowButton(row(status), "", this::fixControl, true); ((View) printerFix.getParent()).setVisibility(View.GONE);
         printerAi = label(status, "", 13, MUTED, false); printerAi.setVisibility(View.GONE);
         emergencyButton(status);
+        if (compactDashboard()) {
+            status.removeView(machineTiles);
+            status.addView(machineTiles);
+        }
         LinearLayout toolsCard = card(null);
         LinearLayout direct = row(toolsCard);
         rowButton(direct, "Bed mesh", () -> startActivity(new Intent(this, BedMeshActivity.class)), false);
@@ -1796,8 +1814,10 @@ public final class MainActivity extends Activity {
     private void renderFileSource(boolean printing, String name) {
         if (!printing || printer == null || printer.library == null || name.isEmpty()) { fileSource.setVisibility(View.GONE); fileSourceFor = ""; return; }
         long now = android.os.SystemClock.elapsedRealtime();
-        if (name.equals(fileSourceFor) && now - fileSourceAt < 10_000) return;
-        fileSourceFor = name; fileSourceAt = now;
+        String identity = printer.filePrinterId() + "/" + printKey(snapshot) + "/" + name;
+        if (identity.equals(fileSourceFor) && now - fileSourceAt < 10_000) return;
+        if (!identity.equals(fileSourceFor)) fileSource.setVisibility(View.GONE);
+        fileSourceFor = identity; fileSourceAt = now;
         GcodeLibrary library = printer.library; GcodeJobTracker.Job jobNow = printer.fileJob();
         checks.execute(() -> {
             String text;
@@ -1807,7 +1827,7 @@ public final class MainActivity extends Activity {
                 text = recording != null ? GuardianRun.fileSourceLine(GuardianRun.source(library, jobNow, recording, getCacheDir())) : GuardianRun.fileSourceLine(GuardianRun.source(library, jobNow, name));
             } catch (Exception unreadable) { text = ""; }
             String shown = text;
-            main.post(() -> { if (!name.equals(fileSourceFor)) return; fileSource.setText(shown.isEmpty() ? "" : shown + "  ›"); fileSource.setVisibility(shown.isEmpty() ? View.GONE : View.VISIBLE); });
+            main.post(() -> { if (!identity.equals(fileSourceFor)) return; fileSource.setText(shown.isEmpty() ? "" : shown + "  ›"); fileSource.setVisibility(shown.isEmpty() ? View.GONE : View.VISIBLE); });
         });
     }
     /**
@@ -1974,7 +1994,19 @@ public final class MainActivity extends Activity {
         Button stop = button(parent, "Emergency stop…", () -> confirmRequest("Emergency stop?", "Stops the printer right away, like the printer's own emergency stop. A running print cannot be resumed.", () -> Cc2Codec.maintenanceRequest(0, Cc2Codec.URGENT_STOP)));
         stop.setTextColor(ERROR); emergencyStops.add(stop);
     }
-    /** Spaces the visible buttons of a quick-action row: a gap only between buttons that sit side by side. */
+    private boolean compactDashboard() {
+        android.content.res.Configuration config = getResources().getConfiguration();
+        return config.fontScale >= 1.3f || config.screenWidthDp < 355;
+    }
+    private void pairActions(LinearLayout row) {
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < row.getChildCount(); i++) {
+            LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) row.getChildAt(i).getLayoutParams();
+            p.width = 0; p.weight = 1;
+        }
+        spaceActions(row);
+    }
+    /** Keep gaps only between visible actions. */
     private void spaceActions(LinearLayout row) {
         boolean beside = row.getOrientation() == LinearLayout.HORIZONTAL, first = true;
         for (int i = 0; i < row.getChildCount(); i++) {
@@ -3064,7 +3096,8 @@ public final class MainActivity extends Activity {
                 JSONObject historyRow = historyRows.get(i);
                 LinearLayout entry = new LinearLayout(this); entry.setOrientation(LinearLayout.VERTICAL); historyList.addView(entry);
                 String title = entries.get(i)[0], subtitle = StatusPresentation.joinParts(
-                    FeatureData.when(historyRow.optLong("begin_time"), Locale.getDefault(), TimeZone.getDefault()), entries.get(i)[1]);
+                    FeatureData.when(historyRow.optLong("begin_time"), Locale.getDefault(), TimeZone.getDefault()),
+                    entries.get(i)[1].replace(" · 0h ", " · "));
                 listRow(entry, title, subtitle, i > 0, () -> historyDetail(historyRow));
                 addAgain(entry, historyRow);
                 historyFilter.add(entry, title + " " + subtitle);
@@ -3477,8 +3510,7 @@ public final class MainActivity extends Activity {
         String target = ready ? "local:" + printer.host() : cloud ? "cloud:" + printer.cloudSerial : "";
         if (!target.isEmpty()) {
             if (!target.equals(feedbackTarget)) {
-                fileFilter.query.setText(""); historyFilter.query.setText(""); fileSourceFor = "";
-                fileSource.setVisibility(View.GONE);
+                fileFilter.query.setText(""); historyFilter.query.setText("");
             }
             if (!feedbackTarget.isEmpty() && !target.equals(feedbackTarget) && printer != null) { printer.feedback = ""; feedback.setVisibility(View.GONE); }
             feedbackTarget = target;
@@ -3735,7 +3767,8 @@ public final class MainActivity extends Activity {
             && (uncertain || page == noticeTab || cloudTrouble && (page == PRINT || page == PRINTER));
         commandHelp.setVisibility(show && cloudTrouble && viaCloud() ? View.VISIBLE : View.GONE);
         if (show) {
-            if (!text.contentEquals(feedback.getText())) feedback.setText(text);
+            String shown = text.equals(CloudControl.CONTROL_DISCONNECTED) ? "Controls disconnected. The next action reconnects." : text;
+            if (!shown.contentEquals(feedback.getText())) feedback.setText(shown);
             dismissedFeedback = "";
         } else if (text == null || text.isEmpty()) dismissedFeedback = "";
         feedback.setVisibility(show ? View.VISIBLE : View.GONE);
