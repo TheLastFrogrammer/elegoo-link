@@ -109,8 +109,8 @@ final class LiveToolpathPreview {
             String problem = null; GcodeToolpath read = null; byte[] s = null, t = null, m = null;
             try {
                 GcodeLibrary.Artifact copy = library.selected(running.printer, running.token);
-                if (copy == null) problem = "No copy of this print's G-code is on the phone. Tap the preview to choose or download it in Live toolpath.";
-                else if (!library.verify(copy)) problem = "The copy chosen for this print is missing or changed. Tap the preview to choose it again.";
+                if (copy == null) problem = "Choose or download this print’s G-code in Live toolpath to follow the nozzle.";
+                else if (!library.verify(copy)) problem = "The copy chosen for this print is missing or changed. Choose it again in Live toolpath.";
                 else { read = GcodeToolpath.read(copy.file); s = read.segmentsBinary(); t = read.travelsBinary(); m = read.layersJson().getBytes("UTF-8"); }
             } catch (IOException | OutOfMemoryError failure) { problem = "This print's G-code could not be read here. Live toolpath can show it."; read = null; }
             GcodeToolpath done = read; byte[] fs = s, ft = t, fm = m; String why = problem;

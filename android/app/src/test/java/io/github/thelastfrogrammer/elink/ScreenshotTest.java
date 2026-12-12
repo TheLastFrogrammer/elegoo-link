@@ -137,6 +137,10 @@ public class ScreenshotTest {
                     control.performClick();
                     Thread.sleep(300); org.robolectric.shadows.ShadowLooper.idleMainLooper();
                     org.junit.Assert.assertTrue(control.isSelected());
+                    if (i == 6) {
+                        Field panel = MainActivity.class.getDeclaredField("monitorFrame"); panel.setAccessible(true);
+                        org.junit.Assert.assertEquals(View.GONE, ((View)panel.get(activity)).getVisibility());
+                    }
                     if (i == 6) context.getSharedPreferences("workshop-settings",0).edit().remove("printPreview").commit();
                 }
                 View root = activity.getWindow().getDecorView();

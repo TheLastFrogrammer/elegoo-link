@@ -152,7 +152,8 @@ public final class ProjectsActivity extends Activity {
             }
             for (Projects.Asset a : files) {
                 if (count++ >= limit) {
-                    ui.button(strip, "All files", () -> { projectId = p.id; roleFilter = ""; screen = FILES; render(); }, false);
+                    Button moreFiles = ui.button(strip, "All files", () -> { projectId = p.id; roleFilter = ""; screen = FILES; render(); }, false);
+                    moreFiles.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(116), -2));
                     return;
                 }
                 LinearLayout tile = new LinearLayout(this);
@@ -182,6 +183,7 @@ public final class ProjectsActivity extends Activity {
                 String detail = a.sliceable() ? slices + (slices == 1 ? " slice" : " slices") :
                         a.gcode() ? models + (models == 1 ? " model" : " models") : "Image";
                 ui.label(tile, detail, 12, ui.teal, true);
+                A11y.button(tile);
                 tile.setContentDescription(a.name + ", " + group + ", " + detail + ". View files");
                 tile.setOnClickListener(v -> inspectGroup(p, group, a, files));
             }
