@@ -1325,6 +1325,7 @@ public final class PrinterService extends Service {
                 catch (IOException error) { why = StatusPresentation.clean(String.valueOf(error.getMessage())); }
                 JSONObject answer = result; String problem = why;
                 main.post(() -> {
+                    if (cloudApi != cloud || !serial.equals(cloudSerial)) return;
                     queryBusy.remove(Cc2Codec.FILES);
                     if (!cloudStill(cloud, serial)) { changed(); return; }
                     // Not asked through the cloud channel instead: large file-list answers have taken the printer's cloud link offline.
@@ -1366,6 +1367,7 @@ public final class PrinterService extends Service {
                 try { result = CloudRecords.history(cloud.historyPage(serial, 1, CloudRecords.PAGE)); } catch (IOException error) { Diagnostics.note(Diagnostics.FILES, "cloud history unavailable: " + StatusPresentation.clean(String.valueOf(error.getMessage()))); }
                 JSONObject answer = result;
                 main.post(() -> {
+                    if (cloudApi != cloud || !serial.equals(cloudSerial)) return;
                     queryBusy.remove(Cc2Codec.HISTORY);
                     if (!cloudStill(cloud, serial)) { changed(); return; }
                     if (answer == null) { historyMessage = "Elegoo's cloud did not send the print history. Refresh to try again."; changed(); return; }
@@ -1490,7 +1492,8 @@ public final class PrinterService extends Service {
                     } finally { connection.disconnect(); }
                 } catch (Exception error) { Diagnostics.note(Diagnostics.FILES, "cloud thumbnail unavailable: " + error.getClass().getSimpleName()); }
                 String picture = data;
-                main.post(() -> { queryBusy.remove(Cc2Codec.THUMBNAIL); if (cloudStill(cloud, forPrinter)) thumbnails.put(key, picture); changed(); });
+                main.post(() -> { if (cloudApi != cloud || !forPrinter.equals(cloudSerial)) return;
+                    queryBusy.remove(Cc2Codec.THUMBNAIL); if (cloudStill(cloud, forPrinter)) thumbnails.put(key, picture); changed(); });
             });
             return;
         }
@@ -1523,6 +1526,7 @@ public final class PrinterService extends Service {
     private void resetData() {
         status = new JSONObject(); attributes = new JSONObject(); canvas = null; canvasAt = 0; aiDetection = null; aiAskedAt = 0;
         filePage = new JSONObject(); disk = new JSONObject(); history = new JSONObject(); filesAt = 0; fileOffset = 0; cameraUrl = "";
+        thumbnails.clear(); lastDetailTask = "";
         historyDetails.clear(); historyDetailMessages.clear(); queryBusy.clear(); fileMessage = "Refresh to browse printer files."; historyMessage = "Refresh to load print history.";
     }
     public void disconnect() {
@@ -1713,7 +1717,7 @@ public final class PrinterService extends Service {
     public boolean cloudBackground() { return getSharedPreferences("workshop-settings", MODE_PRIVATE).getBoolean("cloudBackground", false) && cloudAccountPresent(); }
     /** Called after the setting changes or the account changes, while the app is visible. */
     public void cloudSettingsChanged() {
-        if (!ready()) { fileJobs.clear(); queryBusy.clear(); }
+        if (!wanted) { fileJobs.clear(); resetData(); }
         // A new sign-in or printer: answers still on their way from the old one are dropped (they check cloudApi), its
         // command channel is closed, and nothing it reported counts as fresh any more.
         cloudApi = null;
@@ -1841,7 +1845,10 @@ public final class PrinterService extends Service {
                 if (destroyed || cloudApi != polled) return;   // signed out, or another account or printer meanwhile: this answer is not theirs
                 cloudSignedIn = true; cloudMessage = text;
                 if (found != null) {
-                    if (!found.serial.equals(cloudSerial)) cloudAlerts = new PrintAlerts();
+                    if (!found.serial.equals(cloudSerial)) {
+                        cloudAlerts = new PrintAlerts();
+                        if (!wanted && !cloudSerial.isEmpty()) { fileJobs.clear(); resetData(); }
+                    }
                     boolean same = found.serial.equals(cloudSerial);
                     cloudName = found.name; cloudModel = found.model; cloudSerial = found.serial;
                     int onlineBefore = cloudOnline;
@@ -1877,7 +1884,10 @@ public final class PrinterService extends Service {
                     } catch (JSONException ignored) { }
                     // Local alerts take precedence while connected locally.
                     if (!wanted && cloudOnline == 1 && cloudReportRecent()) { alertChoices(); showAlert(cloudAlerts.update(read), cloudName); showAlert(watched(cloudWatch, read), cloudName); record(read, "cloud", cloudName); }
-                } else if (found == null) { cloudSerial = ""; cloudStatus = new JSONObject(); }
+                } else if (found == null) {
+                    if (!wanted && !cloudSerial.isEmpty()) { fileJobs.clear(); resetData(); }
+                    cloudSerial = ""; cloudStatus = new JSONObject();
+                }
                 changed(); updateNotification(false);
             });
         });

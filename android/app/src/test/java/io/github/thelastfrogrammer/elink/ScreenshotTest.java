@@ -79,6 +79,15 @@ public class ScreenshotTest {
     }
 
     @Test public void renderScreens() throws Exception {
+        renderTabs(1080, 2340, "");
+    }
+    @Test @Config(sdk = 34, qualifiers = "w340dp-h740dp-xhdpi")
+    public void compactLargeType() throws Exception {
+        org.robolectric.RuntimeEnvironment.setFontScale(1.35f);
+        try { renderTabs(680, 1480, "compact-"); }
+        finally { org.robolectric.RuntimeEnvironment.setFontScale(1f); }
+    }
+    private void renderTabs(int width, int height, String prefix) throws Exception {
         String out = System.getProperty("screenshots", "");
         if (out.isEmpty() && System.getenv("WORKSHOP_SCREEN_DIR") != null) out = System.getenv("WORKSHOP_SCREEN_DIR");
         Assume.assumeFalse("Screenshots are opt-in", out.isEmpty());
@@ -97,6 +106,11 @@ public class ScreenshotTest {
             service.cloudReportedAt = service.cloudCheckedAt; service.cloudOnlineSignal = true; service.cloudLiveOn = true;
             service.cloudStatus.put("led", new JSONObject().put("status", 1));
             service.feedback = theme.equals("dark") ? CloudControl.CONTROL_DISCONNECTED : "";
+            service.history = new JSONObject("{history_task_list:[{task_name:'Clip_PETG.gcode',task_status:2,begin_time:1762170000,end_time:1762171200},{task_name:'M6_WASHERS-1.gcode',task_status:1,begin_time:1762180000,end_time:1762180780}]}");
+            for (String name : new String[]{"Mount_PLA.gcode", "M6_WASHERS-1.gcode"}) {
+                File slice = new File(SliceStore.directory(context), name);
+                try (java.io.RandomAccessFile data = new java.io.RandomAccessFile(slice, "rw")) { data.setLength(150000); }
+            }
             service.canvas = new org.json.JSONObject("{\"auto_refill\":true,\"active_canvas_id\":0,\"active_tray_id\":1,\"canvas_list\":[{\"canvas_id\":0,\"connected\":1,\"tray_list\":["
                 + "{\"tray_id\":0,\"filament_type\":\"PLA\",\"filament_name\":\"PLA Matte\",\"filament_color\":\"#D02828\",\"min_nozzle_temp\":190,\"max_nozzle_temp\":230},"
                 + "{\"tray_id\":1,\"filament_type\":\"PLA\",\"filament_name\":\"PLA\",\"filament_color\":\"#F0F0F0\",\"min_nozzle_temp\":190,\"max_nozzle_temp\":230},"
@@ -108,12 +122,11 @@ public class ScreenshotTest {
             for (int i = 0; i < names.length; i++) {
                 page.invoke(activity, i); render.invoke(activity);
                 View root = activity.getWindow().getDecorView();
-                int width = 1080, height = 2340;
                 root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
                 root.layout(0, 0, width, height);
                 Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                 root.draw(new Canvas(bitmap));
-                File file = new File(out, names[i] + "-" + theme + ".png"); file.getParentFile().mkdirs();
+                File file = new File(out, prefix + names[i] + "-" + theme + ".png"); file.getParentFile().mkdirs();
                 try (FileOutputStream stream = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream); }
             }
         }

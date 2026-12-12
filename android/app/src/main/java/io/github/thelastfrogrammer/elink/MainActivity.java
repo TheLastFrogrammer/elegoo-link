@@ -243,8 +243,13 @@ public final class MainActivity extends Activity {
         }
         feedback.setMinHeight(dp(48)); feedback.setGravity(Gravity.CENTER_VERTICAL);
         A11y.polite(feedback); A11y.clickLabel(feedback, "Dismiss message"); feedback.setVisibility(View.GONE);
-        feedback.setOnClickListener(v -> { dismissedFeedback = feedback.getText().toString(); feedback.setVisibility(View.GONE); });
+        feedback.setOnClickListener(v -> { dismissedFeedback = feedback.getText().toString(); feedback.setVisibility(View.GONE); commandHelp.setVisibility(View.GONE); });
         LinearLayout.LayoutParams bannerLayout = new LinearLayout.LayoutParams(-1, -2); bannerLayout.topMargin = dp(8); content.addView(feedback, bannerLayout);
+        commandHelp = new LinearLayout(this); commandHelp.setOrientation(LinearLayout.HORIZONTAL);
+        content.addView(commandHelp, new LinearLayout.LayoutParams(-1, -2));
+        rowButton(commandHelp, "Check status", () -> { if (printer != null && printer.usingCloud()) printer.cloudVisible(true); }, false);
+        rowButton(commandHelp, "Command log", this::commandLog, false);
+        commandHelp.setVisibility(View.GONE);
         // Bottom navigation.
         LinearLayout navigation = new LinearLayout(this); navigation.setOrientation(LinearLayout.HORIZONTAL); navigation.setBackgroundColor(NAV); navigation.setElevation(dp(8));
         String[] titles = FeatureIndex.TABS;
@@ -369,6 +374,8 @@ public final class MainActivity extends Activity {
         monitorCameraInfo = label(monitorBody, "", 12, MUTED, false);
         LinearLayout cameraButtons = row(monitorBody);
         monitorCameraStart = rowButton(cameraButtons, "Watch camera", this::monitorCameraTap, false);
+        cameraRecovery = rowButton(cameraButtons, "Camera check", this::openCameraCheck, false);
+        cameraRecovery.setVisibility(View.GONE);
         monitorHide = rowButton(cameraButtons, "Hide camera", () -> hideMonitorCamera(true), false);
         monitorSourceButton = rowButton(row(monitorBody), "Camera: the printer's ▾", this::chooseMonitorSource, false); ((View) monitorSourceButton.getParent()).setVisibility(View.GONE);
         monitorShow = rowButton(row(monitorCamera), "Show camera", () -> hideMonitorCamera(false), false);
@@ -498,11 +505,23 @@ public final class MainActivity extends Activity {
         refill = button(canvas, "Automatic refill", this::confirmRefill);
         // Printer: what can be done now and Emergency stop on its front page, then one section per kind of control.
         currentSection = fronts[PRINTER];
-        LinearLayout status = card("Printer status");
+        LinearLayout status = card(null);
+        machineState = A11y.heading(label(status, "", 19, INK, true));
+        machineJob = label(status, "", 14, INK, false);
+        machineJob.setMaxLines(2); machineJob.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        machineTiles = row(status);
+        if (getResources().getConfiguration().fontScale >= 1.3f || getResources().getConfiguration().screenWidthDp < 355) machineTiles.setOrientation(LinearLayout.VERTICAL);
+        machineNozzle = stat(machineTiles, "Nozzle", 0);
+        machineBed = stat(machineTiles, "Bed", dp(6));
+        machineChamber = stat(machineTiles, "Chamber", dp(6));
         printerStatus = label(status, "", 13, MUTED, false);
         printerFix = rowButton(row(status), "", this::fixControl, true); ((View) printerFix.getParent()).setVisibility(View.GONE);
         printerAi = label(status, "", 13, MUTED, false); printerAi.setVisibility(View.GONE);
         emergencyButton(status);
+        LinearLayout toolsCard = card(null);
+        LinearLayout direct = row(toolsCard);
+        rowButton(direct, "Bed mesh", () -> startActivity(new Intent(this, BedMeshActivity.class)), false);
+        rowButton(direct, "Camera tools", () -> { selectPage(PRINT); openSection(cameraSection); }, false);
         tuningSection = section(PRINTER, "Temperatures, fans & speed", "Heater targets, fans and print speed");
         filamentSection = section(PRINTER, "Filament", "Load or unload filament and CANVAS trays");
         motionSection = section(PRINTER, "Move & calibrate", "Bed mesh, auto-level, axes, vibration and self-check");
@@ -557,7 +576,11 @@ public final class MainActivity extends Activity {
         currentSection = fronts[FILES];
         // The Files tab by where things are: projects (plans and their files), this phone (models to slice, G-code kept here), then
         // the printer's own storage. What was printed is on History.
-        // Its front page is three short rows; each location opens on its own page.
+        currentSection = fronts[FILES];
+        LinearLayout create = card(null);
+        LinearLayout fileStart = row(create);
+        rowButton(fileStart, "Slice a model", () -> sliceModel.performClick(), true);
+        rowButton(fileStart, "Open G-code", () -> { if (pick.isEnabled()) pick.performClick(); else message("Wait for the current file operation to finish."); }, false);
         phoneSection = section(FILES, "On this phone", "Slice a model, choose G-code, find models online");
         printerFilesSection = section(FILES, "On the printer", "The printer's files and storage");
         LinearLayout locations = sectionRows[FILES];
@@ -566,6 +589,8 @@ public final class MainActivity extends Activity {
         locations.removeView(projectsRow); locations.removeView(projectsHairline); locations.addView(projectsRow, 0); locations.addView(projectsHairline, 1);
         projectsLine = (TextView) ((LinearLayout) ((LinearLayout) projectsRow).getChildAt(0)).getChildAt(1);
         A11y.heading(((LinearLayout) ((LinearLayout) projectsRow).getChildAt(0)).getChildAt(0));
+        quickSlices = card("Recent slices");
+        quickSliceItems = new LinearLayout(this); quickSliceItems.setOrientation(LinearLayout.VERTICAL); quickSlices.addView(quickSliceItems);
         currentSection = phoneSection.body;
         LinearLayout files = card(null);
         selected = label(files, "Slice a model or pick a .gcode file on this phone. Slicing works without the printer; uploading needs a connection to the printer.", 14, MUTED, false);
@@ -627,7 +652,7 @@ public final class MainActivity extends Activity {
         transferRow = row(files);
         cancelUpload = rowButton(transferRow, "Cancel upload", () -> { if (printer != null) printer.cancelUpload(); }, false);
         cancelDownload = rowButton(transferRow, "Cancel download", () -> { if (printer != null) printer.cancelDownload(); }, false);
-        label(fileDetails, "Uploads and downloads need the local connection (the printer's HTTP port 80). Downloads are kept in this app. Save G-code to phone… makes a copy you can keep. The report reads only the slicer's comments and does not simulate a print.", 12, MUTED, false);
+        label(fileDetails, "Review the file before uploading. Upload and print start are separate actions. The report uses slicer comments.", 12, MUTED, false);
         currentSection = printerFilesSection.body;
         buildFileBrowser();
         currentSection = fronts[HISTORY]; buildHistory();
@@ -715,6 +740,11 @@ public final class MainActivity extends Activity {
         button(rules, "Automation workshop…", () -> startActivity(new Intent(this, AutomationActivity.class)));
         label(rules, "Rules for print events: notifications, webhooks, Home Assistant, other apps, and the printer's light (for example, off after the last print of the day). Templates can be shared.", 12, MUTED, false);
         buildHomeAssistant();
+        currentSection = fronts[SETTINGS];
+        LinearLayout troubleshoot = card("Connection checks");
+        listRow(troubleshoot, "Cloud status", "See the last report for each printer", false, () -> startActivity(new Intent(this, CloudStatusActivity.class)));
+        listRow(troubleshoot, "Camera check", "Test camera access and show the results", true, this::openCameraCheck);
+        listRow(troubleshoot, "Command log", "Review requests and acknowledgments", true, this::commandLog);
         currentSection = helpSection.body;
         LinearLayout help = card(null);
         button(help, "Connection help…", this::connectionHelp);
@@ -829,9 +859,9 @@ public final class MainActivity extends Activity {
     private PrintAgain againCheck(JSONObject row) {
         return PrintAgain.check(row.optString("task_name"), printer.filePage, printer.storage, printer.fileOffset, printer.filesFresh());
     }
-    private void addAgain(JSONObject row) {
-        Button again = button(historyList, "Print again", () -> printAgain(row));
-        TextView why = label(historyList, "", 12, MUTED, false);
+    private void addAgain(LinearLayout entry, JSONObject row) {
+        Button again = button(entry, "Print again", () -> printAgain(row));
+        TextView why = label(entry, "", 12, MUTED, false);
         againRows.add(new Object[] {again, why, row});
     }
     private void updateAgain(boolean query) {
@@ -900,6 +930,44 @@ public final class MainActivity extends Activity {
         dialog.show(); refresh[0].run();
     }
     /** Slices made on this phone are kept (SliceStore): choose one to upload or save, e.g. after a failed upload or a killed app. */
+    private LinearLayout quickSlices, quickSliceItems, quickPrinterJobs, machineTiles;
+    private TextView machineState, machineJob, machineBed, machineNozzle, machineChamber, printerJobsEmpty;
+    private JobFilter fileFilter, historyFilter;
+    private Button cameraRecovery;
+    private LinearLayout commandHelp;
+    private String lastNotice = "";
+    private int noticeTab;
+    private List<File> recentFiles = Collections.emptyList();
+    private final int[] frontScroll = new int[TAB_COUNT];
+
+    private JobFilter filter(LinearLayout parent, String hint, String scope) {
+        LinearLayout host = new LinearLayout(this); host.setOrientation(LinearLayout.VERTICAL);
+        parent.addView(host);
+        return new JobFilter(host, hint, scope, INK, MUTED, TEAL);
+    }
+    private void refreshQuickSlices() {
+        recentFiles = SliceStore.list(this);
+        quickSliceItems.removeAllViews();
+        if (recentFiles.isEmpty()) {
+            label(quickSliceItems, "Your last three slices will appear here, even offline.", 13, MUTED, false);
+        }
+        for (int i = 0; i < Math.min(3, recentFiles.size()); i++) {
+            File file = recentFiles.get(i);
+            long modified = file.lastModified(), bytes = file.length();
+            String info = android.text.format.DateUtils.getRelativeTimeSpanString(modified) + " · " + FeatureData.size(bytes);
+            listRow(quickSliceItems, file.getName(), info + " · Review", i > 0, () -> {
+                if (printer == null || printer.fileBusy()) { message("Wait for the current file operation to finish."); return; }
+                if (!SliceStore.ownOutput(this, file.getPath(), file.getName()) || file.lastModified() != modified || file.length() != bytes) {
+                    refreshQuickSlices(); message("The slice changed. Choose it again from the updated list."); return;
+                }
+                openSection(phoneSection);
+                printer.selectSliced(file, file.getName());
+            });
+        }
+        if (recentFiles.size() > 3)
+            listRow(quickSliceItems, "Browse all " + recentFiles.size() + " slices", "Choose a file or add it to a project", true,
+                () -> { openSection(phoneSection); chooseRecentSlice(); });
+    }
     private LinearLayout recentGrid; private String recentShown = "";
     /** Previews of slices, read once per file (path and time) off the main thread. */
     private final java.util.Map<String, android.graphics.Bitmap> slicePictures = new java.util.HashMap<>();
@@ -1266,7 +1334,9 @@ public final class MainActivity extends Activity {
     }
     private void openSection(Section section) {
         if (section == null) return;
-        int tab = section.tab; opened[tab] = section;
+        int tab = section.tab;
+        if (page == tab && opened[tab] == null) frontScroll[tab] = mainScroll.getScrollY();
+        opened[tab] = section;
         if (section == phoneSection) refreshRecentGrid();
         if (section == preferencesSection) refreshGuardianMemory();
         fronts[tab].setVisibility(View.GONE); backBars[tab].setVisibility(View.VISIBLE); backBars[tab].setText(section.title); A11y.heading(backBars[tab]);
@@ -1277,7 +1347,7 @@ public final class MainActivity extends Activity {
     private void closeSection(int tab) {
         Section was = opened[tab]; if (was == null) return;
         opened[tab] = null; was.body.setVisibility(View.GONE); backBars[tab].setVisibility(View.GONE); fronts[tab].setVisibility(View.VISIBLE);
-        if (tab == page) mainScroll.scrollTo(0, 0);
+        if (tab == page) restoreFront(tab);
         watchBack(); render();
     }
     /** Settings, on its connection section (local or cloud when given): where every "connect first" hint leads. */
@@ -1295,14 +1365,21 @@ public final class MainActivity extends Activity {
     /** Android 8–12 only: from 13 on, back (gestures included) goes to the callback watchBack() registers. */
     @SuppressWarnings("deprecation") @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed() { if (opened[page] != null) closeSection(page); else super.onBackPressed(); }
+    private void restoreFront(int tab) {
+        mainScroll.post(() -> {
+            if (page == tab && opened[tab] == null) mainScroll.scrollTo(0, frontScroll[tab]);
+        });
+    }
     private void selectPage(int selected) {
         int before = page; page = Math.max(0, Math.min(TAB_COUNT - 1, selected));
+        if (before != page && opened[before] == null) frontScroll[before] = mainScroll.getScrollY();
+        if (before == page && opened[page] == null) frontScroll[page] = 0;
         // Leaving a tab returns it to its front page; tapping the tab you are on does the same.
         if (before != page && pages[before] != null) closeSection(before); else if (before == page) closeSection(page);
         // The Print tab's camera (on top, and in its Camera section) stops whenever the tab changes, and on any other tab.
         if (page != before || page != PRINT) stopCamera();
         if (page == PRINT && before != PRINT) monitorCameraTried = false;
-        if (page == FILES) { filesAutoAt = 0; main.post(this::autoLoadFiles); refreshProjectsLine(); }
+        if (page == FILES) { filesAutoAt = 0; main.post(this::autoLoadFiles); refreshProjectsLine(); refreshQuickSlices(); }
         if (page == PRINTER && printer != null) printer.readAiDetection();
         if (page == PRINT) { traysAskedAt = 0; main.post(this::autoLoadTrays); }
         if (page == HISTORY) { historyAutoAt = 0; main.post(this::autoLoadHistory); refreshStats(); }
@@ -1314,10 +1391,11 @@ public final class MainActivity extends Activity {
             A11y.tab(tabs[i], i == page);
         }
         watchBack();
+        showFeedback(printer == null ? pendingFeedback : printer.feedback);
         settings.edit().putInt("tab", page).apply();
         // A tab shown blank on a phone (even its fixed cards) means its views were never laid out: force a fresh layout now and
         // once more after this frame, and note what was stuck (sizes and flags only).
-        View shown = pages[page]; int tab = page;
+        View shown = pages[page]; int tab = page; restoreFront(tab);
         String before_ = layoutState(shown); unstick(shown);
         main.post(() -> unstick(shown));
         main.postDelayed(() -> { if (page == tab) Diagnostics.note(Diagnostics.FILES, "tab " + tab + " shown: before " + before_ + "; now " + layoutState(shown)); }, 1200);
@@ -1393,7 +1471,7 @@ public final class MainActivity extends Activity {
         }
     }
     /** One compact tappable row for a printer file: name, size and layers beneath, a chevron, and a hairline above all but the first. */
-    private void fileRow(String name, String detail, boolean divider, Runnable action) { listRow(fileRows, name, detail, divider, action); }
+
     /** A compact list row (name, muted detail line); tappable with a chevron when there is an action, plain otherwise. */
     private TextView listRow(LinearLayout list, String name, String detail, boolean divider, Runnable action) {
         if (divider) { View line = new View(this); line.setBackgroundColor(TRACK); list.addView(line, new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)))); }
@@ -1406,7 +1484,16 @@ public final class MainActivity extends Activity {
         text.addView(first);
         TextView second = new TextView(this); second.setText(detail); second.setTextSize(12); second.setTextColor(MUTED); text.addView(second);
         if (action != null) { TextView chevron = new TextView(this); chevron.setText("›"); chevron.setTextSize(24); chevron.setTextColor(MUTED); chevron.setPadding(dp(12), 0, 0, 0); row.addView(chevron); row.setOnClickListener(v -> action.run()); }
-        row.setContentDescription(name + ", " + detail); list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        row.setFocusable(action != null);
+        row.setContentDescription(name + ", " + detail);
+        second.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(android.text.Editable s) {
+                row.setContentDescription(first.getText() + (s.length() == 0 ? "" : ", " + s));
+            }
+        });
+        list.addView(row, new LinearLayout.LayoutParams(-1, -2));
         return second;
     }
     private void toggleMore() { setMore(!moreOpen); }
@@ -1538,6 +1625,7 @@ public final class MainActivity extends Activity {
         listFiles = button(browser, "Refresh", () -> { if (printer != null) printer.browse(storagePicker.getSelectedItemPosition() == 0 ? "local" : "u-disk", 0); });
         fileInfo = label(browser, "Connect, then refresh to see the printer's files.", 14, MUTED, false);
         filesFix = rowButton(row(browser), "", this::fixControl, true); ((View) filesFix.getParent()).setVisibility(View.GONE);
+        fileFilter = filter(browser, "Find files on this page", "on this page");
         fileRows = new LinearLayout(this); fileRows.setOrientation(LinearLayout.VERTICAL); browser.addView(fileRows);
         pageRow = row(browser);
         previousFiles = rowButton(pageRow, "Previous 50", () -> { if (printer != null) printer.browse(printer.storage, Math.max(0, printer.fileOffset - 50)); }, false);
@@ -1550,14 +1638,22 @@ public final class MainActivity extends Activity {
     /** History: what was printed (with Print again and timelapses), the app's own recordings, then the printer's storage. */
     private void buildHistory() {
         // Recent prints first: each opens its page (journal, charts, pictures). Then the printer's own history, then statistics.
-        LinearLayout recordings = card("Recent prints");
+        LinearLayout log = card("Printer log");
+        quickPrinterJobs = new LinearLayout(this); quickPrinterJobs.setOrientation(LinearLayout.VERTICAL); log.addView(quickPrinterJobs);
+        printerJobsEmpty = label(log, "", 13, MUTED, false);
+        sectionRows[HISTORY] = log;
+        printerHistorySection = section(HISTORY, "The printer's history", "Search jobs, print again or find a timelapse");
+        sectionRows[HISTORY] = null;
+        LinearLayout recordings = card("Recorded on this phone");
         recentPrints = new LinearLayout(this); recentPrints.setOrientation(LinearLayout.VERTICAL); recordings.addView(recentPrints);
         recentEmpty = label(recordings, "Prints the app watched appear here, with their graphs, camera pictures and your notes.", 13, MUTED, false);
         listRow(recordings, "All print recordings…", "Search, compare and rate every print the app watched", true, () -> startActivity(new Intent(this, RecordingsActivity.class)));
-        listRow(recordings, "Printer health…", "Heating, the bed's tilt and flatness, the probe, over the weeks", true, () -> startActivity(new Intent(this, PrinterHealthActivity.class)));
-        maintenanceDetail = listRow(recordings, "Maintenance reminders…", "Nozzle, plate, belts and more, by print hours", true, () -> startActivity(new Intent(this, MaintenanceActivity.class)));
+        LinearLayout insights = card("Care and usage");
+        listRow(insights, "Printer health…", "Track heating and bed flatness over time", false, () -> startActivity(new Intent(this, PrinterHealthActivity.class)));
+        maintenanceDetail = listRow(insights, "Maintenance reminders…", "Nozzle, plate, belts and more, by print hours", true, () -> startActivity(new Intent(this, MaintenanceActivity.class)));
         // The printer's own records and the statistics each on their own page.
-        printerHistorySection = section(HISTORY, "The printer's history", "What the printer itself lists: print again, timelapses");
+
+        sectionRows[HISTORY] = insights;
         statsSection = section(HISTORY, "Statistics", "Prints, hours, filament and cost");
         LinearLayout outer = currentSection;
         currentSection = printerHistorySection.body;
@@ -1565,6 +1661,7 @@ public final class MainActivity extends Activity {
         LinearLayout refreshRow = row(history); historyButtons = refreshRow;
         loadHistory = rowButton(refreshRow, "Refresh history", () -> { if (printer != null) printer.loadHistory(); }, false);
         historyInfo = label(history, "History not loaded.", 14, INK, false); historyInfo.setTextIsSelectable(true);
+        historyFilter = filter(history, "Find by name or outcome", "in loaded history");
         historyList = new LinearLayout(this); historyList.setOrientation(LinearLayout.VERTICAL); history.addView(historyList);
         // Timelapse videos the printer made for recent prints: download over LAN, then save.
         timelapseList = new LinearLayout(this); timelapseList.setOrientation(LinearLayout.VERTICAL); history.addView(timelapseList);
@@ -1802,7 +1899,7 @@ public final class MainActivity extends Activity {
         checks.execute(() -> {
             List<PrintRecorder.Recording> all = new PrintRecorder(folder).list();
             List<String> lines = PrintStats.of(all, store.usage(), System.currentTimeMillis()).lines(price);
-            List<PrintRecorder.Recording> recent = new ArrayList<>(all.subList(0, Math.min(5, all.size())));
+            List<PrintRecorder.Recording> recent = new ArrayList<>(all.subList(0, Math.min(3, all.size())));
             String upkeep = Maintenance.summary(Maintenance.load(settings, System.currentTimeMillis()), all, System.currentTimeMillis());
             main.post(() -> { if (isDestroyed()) return; statsText.setText(String.join("\n", lines)); showRecentPrints(recent); if (!lines.isEmpty()) statsSection.detail.setText(lines.get(0)); if (maintenanceDetail != null) maintenanceDetail.setText(upkeep); });
         });
@@ -2569,6 +2666,14 @@ public final class MainActivity extends Activity {
      * printer's camera stream (local connection only; in cloud mode the printer's camera port is off and left alone).
      * Nothing is sent to the printer. The result is shown and noted in the diagnostics report, without codes or addresses.
      */
+    private void commandLog() {
+        startActivity(new Intent(this, LogsActivity.class).putExtra(LogsActivity.EXTRA_AREA, Diagnostics.COMMANDS));
+    }
+    private void openCameraCheck() {
+        if (printer == null) { message("Wait for the printer service to start."); return; }
+        selectPage(PRINT); openSection(cameraSection); cameraCheck();
+        cameraCheckText.post(() -> { if (cameraCheckText.isShown()) scrollTo(cameraCheckText); });
+    }
     private void cameraCheck() {
         if (cameraChecking || printer == null) return;
         cameraChecking = true; cameraCheckButton.setEnabled(false); cameraCheckText.setVisibility(View.VISIBLE); cameraCheckText.setText("Checking…");
@@ -2923,11 +3028,15 @@ public final class MainActivity extends Activity {
         fileHelp.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
         listFiles.setVisibility(query || filesWhy == null ? View.VISIBLE : View.GONE);
         if (files != renderedFiles) {
-            renderedFiles = files; fileRows.removeAllViews();
+            renderedFiles = files; fileRows.removeAllViews(); fileFilter.reset();
             if (rows != null) for (int i = 0; i < Math.min(rows.length(), 50); i++) {
                 JSONObject row = rows.optJSONObject(i); if (row == null) continue; String storage = printer.storage;
-                fileRow(StatusPresentation.clean(row.optString("filename", "Unnamed entry")), FeatureData.size(row.optLong("size", -1)) + (row.has("layer") ? " · " + row.optInt("layer") + " layers" : ""), i > 0, () -> fileActions(row, storage));
+                LinearLayout entry = new LinearLayout(this); entry.setOrientation(LinearLayout.VERTICAL); fileRows.addView(entry);
+                String filename = StatusPresentation.clean(row.optString("filename", "Unnamed entry"));
+                listRow(entry, filename, FeatureData.size(row.optLong("size", -1)) + (row.has("layer") ? " · " + row.optInt("layer") + " layers" : ""), i > 0, () -> fileActions(row, storage));
+                fileFilter.add(entry, filename);
             }
+            fileFilter.apply();
             // A list received while the tab was drawn empty has shown no rows on a phone: ask for a fresh layout, and record
             // what is really on screen a moment later (counts and sizes only).
             if (count > 0) {
@@ -2949,17 +3058,27 @@ public final class MainActivity extends Activity {
         historyInfo.setVisibility(historyInfo.getText().length() == 0 ? View.GONE : View.VISIBLE);
         if (historyNow != renderedHistoryList) {
             renderedHistoryList = historyNow; historyList.removeAllViews(); againRows.clear();
+            historyFilter.reset(); quickPrinterJobs.removeAllViews();
             java.util.List<JSONObject> historyRows = historyNow == null ? new ArrayList<>() : FeatureData.historyRows(historyNow);
             for (int i = 0; i < entries.size() && i < historyRows.size(); i++) {
                 JSONObject historyRow = historyRows.get(i);
-                listRow(historyList, entries.get(i)[0], entries.get(i)[1], i > 0, () -> historyDetail(historyRow));
-                addAgain(historyRow);
+                LinearLayout entry = new LinearLayout(this); entry.setOrientation(LinearLayout.VERTICAL); historyList.addView(entry);
+                String title = entries.get(i)[0], subtitle = StatusPresentation.joinParts(
+                    FeatureData.when(historyRow.optLong("begin_time"), Locale.getDefault(), TimeZone.getDefault()), entries.get(i)[1]);
+                listRow(entry, title, subtitle, i > 0, () -> historyDetail(historyRow));
+                addAgain(entry, historyRow);
+                historyFilter.add(entry, title + " " + subtitle);
+                if (i < 2) listRow(quickPrinterJobs, title, subtitle, i > 0, () -> historyDetail(historyRow));
             }
+            historyFilter.apply();
         }
+        printerJobsEmpty.setVisibility(entries.isEmpty() ? View.VISIBLE : View.GONE);
+        printerJobsEmpty.setText(!query ? "Connect to load jobs from the printer." : printer.busy(Cc2Codec.HISTORY) ? "Reading the printer log…" :
+            historyNow.length() == 0 ? printer.historyMessage : "No printer jobs yet.");
         updateAgain(query);
         boolean noStorage = !query && (printer == null || printer.disk.length() == 0), noHistory = !query && (printer == null || printer.history.length() == 0);
         if (noStorage) diskInfo.setText("Storage and print history load once the printer is reachable.");
-        historyButtons.setVisibility(query ? View.VISIBLE : View.GONE); loadDisk.setVisibility(historyButtons.getVisibility()); if (noHistory) historyInfo.setVisibility(View.GONE);
+        historyButtons.setVisibility(query ? View.VISIBLE : View.GONE); loadDisk.setVisibility(historyButtons.getVisibility()); if (noHistory) { historyInfo.setText("Connect to view the printer log. Phone recordings are available offline."); historyInfo.setVisibility(View.VISIBLE); }
         renderTimelapses();
         continueSaveAfterDownload(); continuePreviewAfterDownload();
         continuePrintSetup();
@@ -3111,7 +3230,7 @@ public final class MainActivity extends Activity {
         else refill.setText(ready ? "Automatic refill unavailable" : "Automatic refill (refresh trays first)");
         boolean fileBusy = printer != null && printer.fileBusy();
         upload.setEnabled((ready && !printer.pinProbe() || cloudFresh && cloudOk && printer.cloudUploadReady() && !printer.cloudCommandBusy()) && printer.selectedFile != null && !fileBusy && !printer.replacesActivePrint(printer.selectedName));
-        upload.setText(printer != null && printer.replacesActivePrint(printer.selectedName) ? "Being printed: cannot replace" : ready || !cloud ? "Upload to printer" : "Upload through the cloud"); pick.setEnabled(printer != null && !fileBusy); recentSlices.setEnabled(printer != null && !fileBusy && !SliceStore.list(this).isEmpty());
+        upload.setText(printer != null && printer.replacesActivePrint(printer.selectedName) ? "Being printed: cannot replace" : ready || !cloud ? "Upload to printer" : "Upload through the cloud"); pick.setEnabled(printer != null && !fileBusy); recentSlices.setEnabled(printer != null && !fileBusy && !recentFiles.isEmpty());
         boolean hasReport = printer != null && printer.selectedFile != null && printer.selectedReport != null;
         layerCharts.setEnabled(printer != null && printer.selectedFile != null && !fileBusy);
         saveCopy.setEnabled(hasReport && !fileBusy); shareInspection.setEnabled(hasReport && !fileBusy); clearCopy.setEnabled(printer != null && printer.selectedFile != null && !fileBusy);
@@ -3178,9 +3297,10 @@ public final class MainActivity extends Activity {
         jobBar.setProgress(percent); jobBar.setVisibility(inJobNow ? View.VISIBLE : View.GONE);
         statsRow.setVisibility(inJobNow && print != null ? View.VISIBLE : View.GONE);
         // The preview is a read, asked once per file; the printer keeps it under the file's name on its own storage.
-        if (inJobNow && !printFile.isEmpty() && !printFile.equals(jobThumbAsked) && printer.canQuery() && !printer.busy(Cc2Codec.THUMBNAIL)) { jobThumbAsked = printFile; printer.thumbnail("local", printFile); }
+        String thumbRequest = (cloud ? printer.cloudSerial : ready ? printer.host() : "") + "/" + printFile;
+        if (inJobNow && !printFile.isEmpty() && !thumbRequest.equals(jobThumbAsked) && printer.canQuery() && !printer.busy(Cc2Codec.THUMBNAIL)) { jobThumbAsked = thumbRequest; printer.thumbnail("local", printFile); }
         String thumbData = inJobNow && printer != null ? printer.thumbnails.get("local/" + printFile) : null;
-        String thumbKey = thumbData == null ? "" : printFile + "#" + thumbData.length();
+        String thumbKey = thumbData == null ? "" : printFile + "#" + thumbData.hashCode();
         if (!thumbKey.equals(jobThumbKey)) { jobThumbKey = thumbKey; Bitmap picture = thumbData == null ? null : decodeThumbnail(thumbData); jobThumb.setImageBitmap(picture); jobThumb.setTag(picture == null ? null : "shown"); }
         jobThumb.setVisibility(inJobNow && jobThumb.getTag() != null ? View.VISIBLE : View.GONE);
         if (printing && print != null) {
@@ -3250,7 +3370,9 @@ public final class MainActivity extends Activity {
         fullChip.setContentDescription(toolpathShown ? "Open Live toolpath" : "Show the camera full screen");
         monitorCameraStart.setText(toolpathShown ? "Show the camera" : monitorCameraStart.getText());
         monitorHide.setText(toolpathShown ? "Hide preview" : "Hide camera"); monitorShow.setText(toolpathShown ? "Show preview" : "Show camera");
-        if (!toolpathShown && cloud && !ownCamera && addedSource == null && cloudVideo == null && CloudVideo.emptyStreak(printer.cloudSerial) >= 2) {
+        boolean missingVideo = !toolpathShown && cloud && !ownCamera && addedSource == null && cloudVideo == null && CloudVideo.emptyStreak(printer.cloudSerial) >= 2;
+        cameraRecovery.setVisibility(missingVideo ? View.VISIBLE : View.GONE);
+        if (missingVideo) {
             monitorCameraInfo.setText("No cloud video received on the last " + CloudVideo.emptyStreak(printer.cloudSerial) + " attempts. Tap Watch camera to try again.");
             monitorCameraInfo.setTextColor(AMBER); monitorCameraInfo.setVisibility(View.VISIBLE);
         } else if (monitorCameraInfo.getText().toString().startsWith("No cloud video received on the last ")) monitorCameraInfo.setText("");
@@ -3325,7 +3447,17 @@ public final class MainActivity extends Activity {
         controlsCard.setVisibility(!(firstRun && block == ControlState.Block.DISCONNECTED) && (block != ControlState.Block.NONE || lightIdle) ? View.VISIBLE : View.GONE);
         renderPrintNav();
         // The Printer tab says the same, and its sections say why their buttons are off.
-        printerStatus.setText(controlSource.getText()); printerFix.setText(controlFix.getText()); ((View) printerFix.getParent()).setVisibility(fix ? View.VISIBLE : View.GONE);
+        machineState.setText(stateText + (inJobNow ? " · " + percent + "%" : ""));
+        machineJob.setText(inJobNow ? job.getText() : "");
+        machineJob.setVisibility(machineJob.length() > 0 ? View.VISIBLE : View.GONE);
+        machineTiles.setVisibility(noData ? View.GONE : View.VISIBLE);
+        if (!noData) {
+            setTile(machineNozzle, temperature("extruder"));
+            setTile(machineBed, temperature("heater_bed"));
+            setTile(machineChamber, chamberTile().split("\n")[0]);
+        }
+        printerStatus.setText(block == ControlState.Block.NONE && cloud && printer.cloudCommandLinkDropped()
+            ? "Status available. Controls reconnect on the next action." : controlSource.getText()); printerFix.setText(controlFix.getText()); ((View) printerFix.getParent()).setVisibility(fix ? View.VISIBLE : View.GONE);
         if (!canControl) { tuningHint.setText(controlSource.getText()); upkeepHint.setText(controlSource.getText()); }
         filamentHint.setText(upkeepHint.getText());
         // The connection row says plainly what the chip in the header means.
@@ -3344,6 +3476,10 @@ public final class MainActivity extends Activity {
         // A result belongs to the printer it came from: on a switch to another printer, the old one's message goes away.
         String target = ready ? "local:" + printer.host() : cloud ? "cloud:" + printer.cloudSerial : "";
         if (!target.isEmpty()) {
+            if (!target.equals(feedbackTarget)) {
+                fileFilter.query.setText(""); historyFilter.query.setText(""); fileSourceFor = "";
+                fileSource.setVisibility(View.GONE);
+            }
             if (!feedbackTarget.isEmpty() && !target.equals(feedbackTarget) && printer != null) { printer.feedback = ""; feedback.setVisibility(View.GONE); }
             feedbackTarget = target;
         }
@@ -3590,7 +3726,14 @@ public final class MainActivity extends Activity {
     private void message(String text) { if (printer != null) printer.feedback = text; else pendingFeedback = text; showFeedback(text); }
     private void showFeedback(String text) {
         if (feedback == null) return;
-        boolean show = text != null && !text.isEmpty() && !text.equals(dismissedFeedback);
+        if (text == null) text = "";
+        if (!lastNotice.equals(text)) { noticeTab = page; lastNotice = text; dismissedFeedback = ""; }
+        boolean uncertain = text.contains(CloudControl.OUTCOME_UNKNOWN) || text.contains("No reply through the cloud") || text.equals(PrinterService.COMMAND_UNKNOWN);
+        boolean cloudTrouble = uncertain || text.contains(CloudControl.CONTROL_DISCONNECTED) || text.contains("not sent") && text.contains("cloud");
+        // Keep uncertain outcomes visible. Routine receipts stay with their originating tab.
+        boolean show = !text.isEmpty() && !text.equals(dismissedFeedback)
+            && (uncertain || page == noticeTab || cloudTrouble && (page == PRINT || page == PRINTER));
+        commandHelp.setVisibility(show && cloudTrouble && viaCloud() ? View.VISIBLE : View.GONE);
         if (show) {
             if (!text.contentEquals(feedback.getText())) feedback.setText(text);
             dismissedFeedback = "";
@@ -3662,6 +3805,8 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onStart() { rateCheckedAt = 0;
         super.onStart(); active = true; monitorCameraTried = false;
+        if (page == FILES) { refreshQuickSlices(); if (opened[FILES] == phoneSection) refreshRecentGrid(); }
+        if (page == HISTORY) refreshStats();
         if (!"robolectric".equals(android.os.Build.FINGERPRINT) && !Showcase.running()) checkForUpdate(false);   // at most once a day, if allowed
         // Background cloud watching runs as a started foreground service; start it while the app is visible.
         if (settings.getBoolean("cloudBackground", false) && cloudBackground != null && cloudBackground.isEnabled()) try { startForegroundService(new Intent(this, PrinterService.class)); } catch (Exception ignored) { }
@@ -4207,7 +4352,7 @@ public final class MainActivity extends Activity {
         button.setOnClickListener(view -> action.run());
         // With large text, a row of buttons stacks so no label breaks mid-word ("Disconnec / t").
         boolean onlyButtons = true; for (int i = 0; i < row.getChildCount(); i++) onlyButtons &= row.getChildAt(i) instanceof Button;
-        if (getResources().getConfiguration().fontScale >= 1.3f && onlyButtons) {
+        if ((getResources().getConfiguration().fontScale >= 1.3f || getResources().getConfiguration().screenWidthDp < 350 && row.getChildCount() >= 2) && onlyButtons) {
             row.setOrientation(LinearLayout.VERTICAL);
             for (int i = 0; i < row.getChildCount(); i++) { LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) row.getChildAt(i).getLayoutParams(); p.width = -1; p.weight = 0; p.leftMargin = 0; }
             LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2); layout.topMargin = dp(6);

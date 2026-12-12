@@ -81,6 +81,83 @@ public class FailureHistoryScreensTest {
         Field field = MainActivity.class.getDeclaredField(name); field.setAccessible(true); return (View) field.get(a);
     }
 
+    private static JobFilter filter(MainActivity activity, String field) throws Exception {
+        Field f = MainActivity.class.getDeclaredField(field); f.setAccessible(true); return (JobFilter) f.get(activity);
+    }
+    private static void tab(MainActivity activity, int index) throws Exception {
+        call(activity, "selectPage", new Class<?>[] {int.class}, index);
+    }
+
+    @Test public void loadedFileAndHistoryFiltersPreserveTheRightActions() throws Exception {
+        Rig r = rig("light", 1);
+        r.service.filePage.getJSONArray("file_list").put(new JSONObject().put("filename","M6_WASHERS-1.gcode"));
+        render(r.activity);
+        JobFilter files = filter(r.activity, "fileFilter"), jobs = filter(r.activity, "historyFilter");
+        ViewGroup items = (ViewGroup) item(r.activity, "fileRows");
+        files.query.setText("washers m6");
+        assertEquals(View.GONE, items.getChildAt(0).getVisibility());
+        assertEquals(View.VISIBLE, items.getChildAt(1).getVisibility());
+        assertTrue(hasText(items.getChildAt(1), "M6_WASHERS"));
+        files.query.setText("no such file");
+        assertEquals(View.GONE, items.getChildAt(1).getVisibility());
+        files.query.setText("");
+        assertEquals(View.VISIBLE, items.getChildAt(0).getVisibility());
+        jobs.query.setText("completed benchy");
+        ViewGroup rows = (ViewGroup) item(r.activity, "historyList");
+        assertEquals(View.VISIBLE, rows.getChildAt(0).getVisibility());
+        assertEquals(View.GONE, rows.getChildAt(1).getVisibility());
+        assertTrue(buttons(rows.getChildAt(0), "Print again").get(0).isEnabled());
+        assertTrue(hasText(item(r.activity,"quickPrinterJobs"), "Benchy"));
+        jobs.query.setText("gone"); render(r.activity);
+        assertEquals(View.GONE, rows.getChildAt(0).getVisibility());
+        assertEquals(View.VISIBLE, rows.getChildAt(1).getVisibility());
+        assertFalse(buttons(rows.getChildAt(1), "Print again").get(0).isEnabled());
+        r.activity.finish();
+    }
+
+    @Test public void missingQuickSliceIsNeverSentOrSelected() throws Exception {
+        Rig r = rig("dark", 1);
+        File file = new File(SliceStore.directory(r.activity), "latest.gcode");
+        try (FileOutputStream out = new FileOutputStream(file)) { out.write(65); }
+        tab(r.activity, 2);
+        ViewGroup items = (ViewGroup) item(r.activity, "quickSliceItems");
+        assertTrue(hasText(items, "latest.gcode"));
+        assertTrue(file.delete());
+        items.getChildAt(0).performClick();
+        assertTrue(r.service.feedback.contains("slice changed"));
+        assertNull(r.service.selectedFile);
+        assertFalse(r.service.importing);
+        r.activity.finish();
+    }
+
+    @Test public void printerChangeDropsOldHistoryAndThumbnails() throws Exception {
+        Rig r = rig("dark", 1);
+        r.service.thumbnails.put("local/Benchy.gcode", "old");
+        r.service.historyDetails.put("old", new JSONObject());
+        r.service.cloudSettingsChanged();
+        assertTrue(r.service.thumbnails.isEmpty());
+        assertTrue(r.service.historyDetails.isEmpty());
+        assertEquals(0, r.service.history.length());
+        assertEquals(0, r.service.filePage.length());
+        assertFalse(r.service.cloudFresh());
+        r.activity.finish();
+    }
+
+    @Test public void routineFeedbackStaysOnItsTabAndUnknownCommandsRemainVisible() throws Exception {
+        Rig r = rig("dark", 2);
+        tab(r.activity, 0); r.service.feedback = "Ordinary receipt"; render(r.activity);
+        assertEquals(View.VISIBLE, item(r.activity,"feedback").getVisibility());
+        tab(r.activity, 2);
+        assertEquals(View.GONE, item(r.activity,"feedback").getVisibility());
+        r.service.feedback = CloudControl.OUTCOME_UNKNOWN; render(r.activity); tab(r.activity, 1);
+        assertEquals(View.VISIBLE, item(r.activity,"feedback").getVisibility());
+        assertEquals(View.VISIBLE, item(r.activity,"commandHelp").getVisibility());
+        assertTrue(hasText(item(r.activity,"machineJob"), "Benchy"));
+        item(r.activity,"feedback").performClick();
+        assertEquals(View.GONE, item(r.activity,"commandHelp").getVisibility());
+        r.activity.finish();
+    }
+
     @Test public void printActionsStayAboveMediaAndStaleStatusDropsTheFinishTime() throws Exception {
         Rig rig = rig("dark", 2);
         rig.service.cloudStatus.put("led", new JSONObject().put("status", 1));
