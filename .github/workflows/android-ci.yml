@@ -41,6 +41,8 @@ jobs:
       - name: The pinned slicer engine matches the engine source
         run: python3 ../.github/workflows/check-engine.py
       - name: Compile, test, lint and assemble
+        env:
+          WORKSHOP_SCREEN_DIR: ${{ runner.temp }}/workshop-screens
         run: |
           build() { ./gradlew --no-daemon --no-build-cache --max-workers=2 testDebugUnitTest lintDebug assembleDebug; }
           if build; then exit 0; fi
@@ -51,6 +53,13 @@ jobs:
           else
             exit 1
           fi
+      - name: Keep sample phone screens for visual review
+        if: always() && github.ref == 'refs/heads/claude/cc2-cloud-mesh-preview'
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-screens
+          path: ${{ runner.temp }}/workshop-screens
+          retention-days: 7
       - name: Keep the test reports when tests fail
         if: failure()
         uses: actions/upload-artifact@v4

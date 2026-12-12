@@ -80,10 +80,11 @@ public class ScreenshotTest {
 
     @Test public void renderScreens() throws Exception {
         String out = System.getProperty("screenshots", "");
+        if (out.isEmpty() && System.getenv("WORKSHOP_SCREEN_DIR") != null) out = System.getenv("WORKSHOP_SCREEN_DIR");
         Assume.assumeFalse("Screenshots are opt-in", out.isEmpty());
         for (String theme : new String[] {"light", "dark"}) {
             android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
-            context.getSharedPreferences("workshop-settings", 0).edit().putInt("theme", theme.equals("dark") ? 2 : 1).putInt("page", 0).commit();
+            context.getSharedPreferences("workshop-settings", 0).edit().putInt("theme", theme.equals("dark") ? 2 : 1).putInt("page", 0).putBoolean("cloudControlUnderstood", true).commit();
             PrinterService service = Robolectric.setupService(PrinterService.class);
             ((org.robolectric.shadows.ShadowApplication) org.robolectric.shadow.api.Shadow.extract(context)).setComponentNameAndServiceForBindService(
                 new android.content.ComponentName(context, PrinterService.class), service.onBind(null));
@@ -93,7 +94,9 @@ public class ScreenshotTest {
             Thread.sleep(500); org.robolectric.shadows.ShadowLooper.idleMainLooper();
             service.cloudSignedIn = true; service.cloudSerial = "F01ABC0000R818"; service.cloudName = "Bedroom"; service.cloudModel = "Centauri Carbon 2";
             service.cloudOnline = 1; service.cloudCheckedAt = System.currentTimeMillis() - 4000; service.cloudStatus = printing();
-            service.feedback = "Printer acknowledged through the cloud. Waiting for its status to update.";
+            service.cloudReportedAt = service.cloudCheckedAt; service.cloudOnlineSignal = true; service.cloudLiveOn = true;
+            service.cloudStatus.put("led", new JSONObject().put("status", 1));
+            service.feedback = CloudControl.CONTROL_DISCONNECTED;
             service.canvas = new org.json.JSONObject("{\"auto_refill\":true,\"active_canvas_id\":0,\"active_tray_id\":1,\"canvas_list\":[{\"canvas_id\":0,\"connected\":1,\"tray_list\":["
                 + "{\"tray_id\":0,\"filament_type\":\"PLA\",\"filament_name\":\"PLA Matte\",\"filament_color\":\"#D02828\",\"min_nozzle_temp\":190,\"max_nozzle_temp\":230},"
                 + "{\"tray_id\":1,\"filament_type\":\"PLA\",\"filament_name\":\"PLA\",\"filament_color\":\"#F0F0F0\",\"min_nozzle_temp\":190,\"max_nozzle_temp\":230},"

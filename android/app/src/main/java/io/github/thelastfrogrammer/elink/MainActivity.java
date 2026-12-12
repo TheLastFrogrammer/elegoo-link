@@ -234,6 +234,14 @@ public final class MainActivity extends Activity {
         // Results of actions show here, on every tab, until tapped away or replaced.
         feedback = new TextView(this); feedback.setTextSize(14); feedback.setTextColor(INK); feedback.setPadding(dp(14), dp(10), dp(14), dp(10));
         GradientDrawable banner = new GradientDrawable(); banner.setColor(TILE); banner.setCornerRadius(dp(14)); banner.setStroke(dp(1), (TEAL & 0x00ffffff) | 0x55000000); feedback.setBackground(banner);
+        android.graphics.drawable.Drawable dismissIcon = getDrawable(android.R.drawable.ic_menu_close_clear_cancel);
+        if (dismissIcon != null) {
+            dismissIcon = dismissIcon.mutate(); dismissIcon.setTint(INK);
+            dismissIcon.setBounds(0, 0, dp(22), dp(22));
+            feedback.setCompoundDrawablesRelative(null, null, dismissIcon, null);
+            feedback.setCompoundDrawablePadding(dp(12));
+        }
+        feedback.setMinHeight(dp(48)); feedback.setGravity(Gravity.CENTER_VERTICAL);
         A11y.polite(feedback); A11y.clickLabel(feedback, "Dismiss message"); feedback.setVisibility(View.GONE);
         feedback.setOnClickListener(v -> { dismissedFeedback = feedback.getText().toString(); feedback.setVisibility(View.GONE); });
         LinearLayout.LayoutParams bannerLayout = new LinearLayout.LayoutParams(-1, -2); bannerLayout.topMargin = dp(8); content.addView(feedback, bannerLayout);
@@ -379,10 +387,11 @@ public final class MainActivity extends Activity {
         LinearLayout heroText = new LinearLayout(this); heroText.setOrientation(LinearLayout.VERTICAL); heroRow.addView(heroText, new LinearLayout.LayoutParams(0, -2, 1));
         state = A11y.polite(label(heroText, "Waiting for printer", 20, INK, true));
         job = label(heroText, "", 14, INK, false); job.setMaxLines(2); job.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        // The percentage large, with the finish time on the clock beside it.
-        LinearLayout percentRow = new LinearLayout(this); percentRow.setOrientation(LinearLayout.HORIZONTAL); percentRow.setGravity(Gravity.BOTTOM); heroText.addView(percentRow);
-        percentText = label(percentRow, "", 34, INK, true); percentText.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        doneText = label(percentRow, "", 14, MUTED, false); doneText.setLayoutParams(new LinearLayout.LayoutParams(-2, -2)); doneText.setGravity(Gravity.END); doneText.setPadding(dp(8), 0, 0, dp(12));
+        // Stack the estimate when large type or a narrow screen would squeeze the percentage.
+        LinearLayout percentRow = new LinearLayout(this); boolean stackEstimate = getResources().getConfiguration().fontScale >= 1.25f || getResources().getConfiguration().screenWidthDp < 370;
+        percentRow.setOrientation(stackEstimate ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL); percentRow.setGravity(Gravity.BOTTOM); heroText.addView(percentRow);
+        percentText = label(percentRow, "", 34, INK, true); percentText.setLayoutParams(stackEstimate ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
+        doneText = label(percentRow, "", 14, MUTED, false); doneText.setLayoutParams(new LinearLayout.LayoutParams(-2, -2)); doneText.setGravity(Gravity.END); doneText.setPadding(stackEstimate ? 0 : dp(8), 0, 0, stackEstimate ? 0 : dp(12));
         percentRow.setVisibility(View.GONE);
         detail = label(heroText, "", 13, MUTED, false);
         jobBar = new SegmentBar(this, TEAL, TRACK); // the percentage above says it
@@ -391,17 +400,6 @@ public final class MainActivity extends Activity {
         statsRow = new LinearLayout(this); statsRow.setOrientation(getResources().getConfiguration().fontScale >= 1.5f ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams statsLayout = new LinearLayout.LayoutParams(-1, -2); statsLayout.topMargin = dp(12); hero.addView(statsRow, statsLayout); statsRow.setVisibility(View.GONE);
         statElapsed = stat(statsRow, "Elapsed", 0); statRemaining = stat(statsRow, "Remaining", dp(8)); statLayer = stat(statsRow, "Layer", dp(8));
-        // Filament fed so far, and the finish time by what past prints took against the printer's estimate.
-        printNotes = label(hero, "", 13, MUTED, false); printNotes.setVisibility(View.GONE);
-        // Which G-code this phone holds for the running print: the exact one chosen, one matching by name, or none.
-        fileSource = label(hero, "", 12, MUTED, false); fileSource.setVisibility(View.GONE); fileSource.setMinHeight(dp(48)); fileSource.setGravity(Gravity.CENTER_VERTICAL);
-        fileSource.setOnClickListener(v -> startActivity(new Intent(this, GcodeViewerActivity.class).putExtra(GcodeViewerActivity.EXTRA_FOLLOW, true)));
-        A11y.clickLabel(fileSource, "Choose the file in Live toolpath");
-        // The running print's newest pictures, newest first; tap one to see it, the last cell opens the recording.
-        latestScroll = new android.widget.HorizontalScrollView(this); latestScroll.setHorizontalScrollBarEnabled(false); latestScroll.setVisibility(View.GONE);
-        latestStrip = new LinearLayout(this); latestStrip.setOrientation(LinearLayout.HORIZONTAL); latestScroll.addView(latestStrip);
-        LinearLayout.LayoutParams latestAt = new LinearLayout.LayoutParams(-1, -2); latestAt.topMargin = dp(8); hero.addView(latestScroll, latestAt);
-        LinearLayout.LayoutParams cameraAt = new LinearLayout.LayoutParams(-1, -2); cameraAt.topMargin = dp(12); hero.addView(monitorCamera, cameraAt);
         // Pause / Resume and Stop sit with the job they act on; each still asks first.
         printRow = row(hero); ((LinearLayout.LayoutParams) printRow.getLayoutParams()).topMargin = dp(8);
         pause = rowButton(printRow, "Pause", () -> confirmCommand("Pause the current print?", Cc2Codec.PAUSE), true);
@@ -410,6 +408,17 @@ public final class MainActivity extends Activity {
         // The chamber light beside them while a print runs, when the printer reports it: one tap sends one command, as Light on/off below.
         printLight = rowButton(printRow, "Light on", () -> light(!lightIsOn), false); printLight.setVisibility(View.GONE);
         faults = A11y.assertive(label(hero, "", 14, ERROR, true));
+        // Filament fed so far, and the finish time by what past prints took against the printer's estimate.
+        printNotes = label(hero, "", 13, MUTED, false); printNotes.setVisibility(View.GONE);
+        // Which G-code this phone holds for the running print: the exact one chosen, one matching by name, or none.
+        fileSource = label(hero, "", 13, TEAL, false); fileSource.setVisibility(View.GONE); fileSource.setMinHeight(dp(48)); fileSource.setGravity(Gravity.CENTER_VERTICAL);
+        fileSource.setOnClickListener(v -> startActivity(new Intent(this, GcodeViewerActivity.class).putExtra(GcodeViewerActivity.EXTRA_FOLLOW, true)));
+        A11y.clickLabel(fileSource, "Choose the file in Live toolpath");
+        // The running print's newest pictures, newest first; tap one to see it, the last cell opens the recording.
+        latestScroll = new android.widget.HorizontalScrollView(this); latestScroll.setHorizontalScrollBarEnabled(false); latestScroll.setVisibility(View.GONE);
+        latestStrip = new LinearLayout(this); latestStrip.setOrientation(LinearLayout.HORIZONTAL); latestScroll.addView(latestStrip);
+        LinearLayout.LayoutParams latestAt = new LinearLayout.LayoutParams(-1, -2); latestAt.topMargin = dp(8); hero.addView(latestScroll, latestAt);
+        LinearLayout.LayoutParams cameraAt = new LinearLayout.LayoutParams(-1, -2); cameraAt.topMargin = dp(12); hero.addView(monitorCamera, cameraAt);
         // Quick actions: they only navigate or open a screen, never send a printer command. render() shows the ones that fit the state.
         // Row 1 while printing: Live toolpath and Camera. Idle and connected: Slice a model and Camera. Row 2: Print again (idle, with history) and Print recordings.
         // These rows are holders now: render() keeps their buttons' state, and the Print tab's list rows below mirror them.
@@ -1699,7 +1708,7 @@ public final class MainActivity extends Activity {
                 text = recording != null ? GuardianRun.fileSourceLine(GuardianRun.source(library, jobNow, recording, getCacheDir())) : GuardianRun.fileSourceLine(GuardianRun.source(library, jobNow, name));
             } catch (Exception unreadable) { text = ""; }
             String shown = text;
-            main.post(() -> { if (!name.equals(fileSourceFor)) return; fileSource.setText(shown); fileSource.setVisibility(shown.isEmpty() ? View.GONE : View.VISIBLE); });
+            main.post(() -> { if (!name.equals(fileSourceFor)) return; fileSource.setText(shown.isEmpty() ? "" : shown + "  ›"); fileSource.setVisibility(shown.isEmpty() ? View.GONE : View.VISIBLE); });
         });
     }
     /**
@@ -3016,7 +3025,8 @@ public final class MainActivity extends Activity {
         // Cloud actions share ElegooSlicer's cloud control identity, so they wait for a one-time agreement; monitoring does not.
         boolean cloudOk = settings.getBoolean("cloudControlUnderstood", false);
         if (cloudFresh && !cloudOk && !cloudAsked) { cloudAsked = true; cloudGate(true, this::render); }
-        boolean live = fresh || cloudFresh;
+        boolean settling = cloud && printer.cloudSettling();
+        boolean live = fresh || cloudFresh || settling;
         // "Seen" flags for the first-run card: once the phone has connected (locally or through the cloud), the card stays hidden.
         if ((ready || cloudFresh) && !settings.getBoolean("everConnected", false)) settings.edit().putBoolean("everConnected", true).apply();
         boolean firstRun = !settings.getBoolean("everConnected", false) && !settings.getBoolean("everSliced", false);
@@ -3027,7 +3037,7 @@ public final class MainActivity extends Activity {
         connection.setText(printer == null ? "Preparing connection service…" : printer.connection);
         if (ready) chip(summary, printer.pinProbe() ? "Local · read-only" : "Local", TEAL);
         else if (connecting) chip(summary, "Connecting…", AMBER);
-        else if (cloudFresh) chip(summary, "Cloud", TEAL);
+        else if (cloudFresh || settling) chip(summary, "Cloud", TEAL);
         else if (cloud && printer.cloudOnline == 0) chip(summary, "Printer offline", MUTED);
         else chip(summary, cloud ? "Waiting for printer" : "Not connected", MUTED);
         if (connecting && !printer.host().equals(host.getText().toString())) { host.setText(printer.host()); access.setText(""); }
@@ -3078,12 +3088,12 @@ public final class MainActivity extends Activity {
         canvasCard.setVisibility(noData && !(connecting && renderedCanvas != null) ? View.GONE : View.VISIBLE); tilesRow.setVisibility(noData ? View.GONE : View.VISIBLE);
         printRow.setVisibility(inJob ? View.VISIBLE : View.GONE); lightRow.setVisibility(noData || !canControl ? View.GONE : View.VISIBLE);
         // While a print runs and the printer reports its light, the switch sits with Pause and Stop instead of under Controls.
-        boolean lightInRow = inJob && canControl && lightKnown;
+        boolean lightInRow = inJob && lightKnown;
         // Stop always stays in the row. When the light button comes, goes or changes its words, the row is measured again so
         // each button's text is centred for its new width (a phone kept the old centring after the light was switched).
         String lightText = lightIsOn ? "Light off" : "Light on"; int lightShown = lightInRow ? View.VISIBLE : View.GONE;
         boolean rowChanged = printLight.getVisibility() != lightShown || !lightText.contentEquals(printLight.getText()) || stop.getVisibility() != View.VISIBLE;
-        stop.setVisibility(View.VISIBLE); printLight.setVisibility(lightShown); printLight.setEnabled(lightInRow);
+        stop.setVisibility(View.VISIBLE); printLight.setVisibility(lightShown); printLight.setEnabled(lightInRow && canControl);
         if (!lightText.contentEquals(printLight.getText())) printLight.setText(lightText);
         printLight.setContentDescription(lightIsOn ? "Light off. The light is on now" : "Light on. The light is off now");
         if (lightInRow) lightRow.setVisibility(View.GONE);
@@ -3142,8 +3152,13 @@ public final class MainActivity extends Activity {
         title.setContentDescription(canSwitch ? name + ", switch printer" : name); identity.setText(model);
         String reachText = Showcase.running() ? "" : StatusPresentation.reach(ready, ready && printer.pinProbe(), cloud, cloud && printer.cloudOnline != 0, cloudOk,
             ready ? printer.statusAt : cloud ? printer.cloudCheckedAt : 0, System.currentTimeMillis());
-        if (!reachText.isEmpty() && cloudFresh && cloudOk && printer.cloudCommandLinkDropped())
-            reachText = lastReport() + " · cloud controls reconnect on demand";
+        if (cloud && cloudOk && !Showcase.running() && (cloudFresh || settling)) {
+            String age = StatusPresentation.age(printer.cloudReportedAt > 0 ? printer.cloudReportedAt : printer.cloudCheckedAt, System.currentTimeMillis());
+            String source = printer.cloudLiveOn ? "Live updates" : "Periodic checks";
+            String controls = settling ? "Updating after command…" : printer.cloudCommandBusy() ? "Sending command…"
+                : printer.cloudCommandLinkDropped() ? "Controls reconnect on tap" : source;
+            reachText = controls + (age.isEmpty() ? "" : " · " + (printer.cloudReportedAt > 0 ? "reported " : "checked ") + age);
+        }
         if (!reachText.contentEquals(reach.getText())) reach.setText(reachText);
         reach.setVisibility(reachText.isEmpty() ? View.GONE : View.VISIBLE); reach.setTextColor(live || reachText.isEmpty() ? MUTED : AMBER);
         // Hero: state and job.
@@ -3177,19 +3192,23 @@ public final class MainActivity extends Activity {
             View remainingTile = (View) statRemaining.getParent(); ((LinearLayout.LayoutParams) remainingTile.getLayoutParams()).leftMargin = elapsed < 0 || statsRow.getOrientation() == LinearLayout.VERTICAL ? 0 : dp(8);
             setTile(statRemaining, StatusPresentation.span(remaining));
             setTile(statLayer, layers > 0 ? print.optInt("current_layer", 0) + " / " + layers : "—");
-            String done = remaining < 0 ? "" : "Done at " + StatusPresentation.doneAt(System.currentTimeMillis(), remaining, Locale.getDefault(), TimeZone.getDefault());
+            String done = !live || remaining < 0 || resumable ? "" : "Done at " + StatusPresentation.doneAt(System.currentTimeMillis(), remaining, Locale.getDefault(), TimeZone.getDefault());
             doneText.setText(done); doneText.setContentDescription(done.isEmpty() ? null : done + (live ? "" : ", out of date"));
             String basis = remaining < 0 || machine == null ? "" : FinishTimes.basis(FinishTimes.current, machine.optDouble("progress", Double.NaN));
-            String notes = printNotes(remaining) + (basis.isEmpty() ? "" : (printNotes(remaining).isEmpty() ? "" : "\n") + basis);
+            String notes = printNotes(remaining);
+            if (!basis.isEmpty()) notes += (notes.isEmpty() ? "" : "\n") + basis;
             printNotes.setText(notes); printNotes.setVisibility(notes.isEmpty() ? View.GONE : View.VISIBLE);
-            detail.setText(live ? "" : "Out of date: the printer has not reported for a while.");
+            detail.setText(live ? "" : "Showing the last reading. Controls wait for an update.");
         } else {
             job.setText(snapshot.length() == 0 ? (cloud || ready ? "" : "Connect in Settings, or sign in to Elegoo to watch through the cloud.") : "No active print.");
             doneText.setText("");
             detail.setText("");
             printNotes.setVisibility(View.GONE);
         }
-        // Camera on top while printing. It starts by itself only after the user started it here once, and only while this tab is on screen.
+        detail.setVisibility(detail.length() == 0 ? View.GONE : View.VISIBLE);
+        job.setVisibility(job.length() == 0 ? View.GONE : View.VISIBLE);
+        doneText.setVisibility(doneText.length() == 0 ? View.GONE : View.VISIBLE);
+        // Camera below the controls while printing. It starts by itself only after the user started it here once, and only while this tab is on screen.
         boolean cloudCameraOk = !ready && printer != null && printer.cloudSignedIn && !printer.cloudSerial.isEmpty() && printer.cloudOnline == 1;
         ExtraCameras.Camera addedSource = monitorExtra();
         boolean toolpathShown = inJobNow && printer != null && toolpathPreviewOn();
@@ -3256,7 +3275,7 @@ public final class MainActivity extends Activity {
             picturesNow.setContentDescription("Camera pictures for this print: " + recordingNow.pictureWords() + ". Change"); }
         // Quick actions by state. Printing: Live toolpath and Camera. Connected and idle: Slice a model, Camera and, with history, Print again.
         // Not connected: only Print recordings, as before (Get started and the fix guidance cover the rest). None of these sends a printer command.
-        boolean idleOnline = live && !inJobNow, hasHistory = printer != null && !FeatureData.historyRows(printer.history).isEmpty();
+        boolean idleOnline = (fresh || cloudFresh) && !inJobNow, hasHistory = printer != null && !FeatureData.historyRows(printer.history).isEmpty();
         liveToolpath.setVisibility(inJobNow ? View.VISIBLE : View.GONE);
         quickSlice.setVisibility(idleOnline ? View.VISIBLE : View.GONE);
         // While printing with the camera on top, this leads to the Camera section's other tools (snapshot, line-up, cloud camera).
@@ -3285,7 +3304,7 @@ public final class MainActivity extends Activity {
             case CLOUD_AGREEMENT: controlSource.setText("You are watching through the Elegoo cloud. Controls stay off until you agree to cloud control."); break;
             case CLOUD_BUSY: controlSource.setText("Sending through the Elegoo cloud…"); break;
             case CLOUD_OFFLINE: controlSource.setText("Printer offline. The Elegoo cloud reports it offline."); break;
-            case CLOUD_WAITING: controlSource.setText(!printer.cloudMessage.isEmpty() ? printer.cloudMessage : printer.cloudReportedAt > 0 && !printer.cloudReportRecent() ? "The printer has not reported for a while. " + lastReport() + ". Controls stay off until it reports again." : "Waiting for printer through the Elegoo cloud…"); break;
+            case CLOUD_WAITING: controlSource.setText(settling ? "Command received. Waiting for fresh status…" : !printer.cloudMessage.isEmpty() ? printer.cloudMessage : printer.cloudReportedAt > 0 && !printer.cloudReportRecent() ? "The printer has not reported for a while. " + lastReport() + ". Controls stay off until it reports again." : "Waiting for printer through the Elegoo cloud…"); break;
             default: controlSource.setText("Not connected. Connect on your network, or sign in with Elegoo to control through the cloud."); break;
         }
         boolean fix = block == ControlState.Block.CLOUD_AGREEMENT || block == ControlState.Block.DISCONNECTED;
@@ -3562,7 +3581,10 @@ public final class MainActivity extends Activity {
     private void showFeedback(String text) {
         if (feedback == null) return;
         boolean show = text != null && !text.isEmpty() && !text.equals(dismissedFeedback);
-        if (show) { feedback.setText(text); dismissedFeedback = ""; }
+        if (show) {
+            if (!text.contentEquals(feedback.getText())) feedback.setText(text);
+            dismissedFeedback = "";
+        } else if (text == null || text.isEmpty()) dismissedFeedback = "";
         feedback.setVisibility(show ? View.VISIBLE : View.GONE);
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {

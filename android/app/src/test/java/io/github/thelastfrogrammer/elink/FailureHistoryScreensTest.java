@@ -77,6 +77,33 @@ public class FailureHistoryScreensTest {
     private JSONObject row(Rig rig, String id) throws Exception { JSONArray rows = rig.service.history.getJSONArray("history_task_list"); for (int i = 0; i < rows.length(); i++) if (rows.getJSONObject(i).getString("task_id").equals(id)) return rows.getJSONObject(i); throw new AssertionError(id); }
     private static void printAgain(MainActivity activity, JSONObject row) throws Exception { call(activity, "printAgain", new Class<?>[] {JSONObject.class}, row); org.robolectric.shadows.ShadowLooper.idleMainLooper(); }
 
+    private static View item(MainActivity a, String name) throws Exception {
+        Field field = MainActivity.class.getDeclaredField(name); field.setAccessible(true); return (View) field.get(a);
+    }
+
+    @Test public void printActionsStayAboveMediaAndStaleStatusDropsTheFinishTime() throws Exception {
+        Rig rig = rig("dark", 2);
+        rig.service.cloudStatus.put("led", new JSONObject().put("status", 1));
+        rig.service.feedback = "Check printer status";
+        MainActivity a = rig.activity;
+        render(a);
+        ViewGroup hero = (ViewGroup) item(a, "heroCard");
+        int controls = hero.indexOfChild(item(a, "printRow"));
+        assertTrue(controls > hero.indexOfChild(item(a, "statsRow")));
+        assertTrue(controls < hero.indexOfChild(item(a, "monitorCamera")));
+        assertTrue(controls < hero.indexOfChild(item(a, "fileSource")));
+        TextView banner = (TextView) item(a, "feedback");
+        assertNotNull(banner.getCompoundDrawablesRelative()[2]);
+        banner.performClick(); render(a);
+        assertEquals(View.GONE, banner.getVisibility());
+        rig.service.cloudCheckedAt -= 120000;
+        render(a);
+        assertEquals(View.VISIBLE, item(a, "printLight").getVisibility());
+        assertFalse(item(a, "printLight").isEnabled());
+        assertEquals(View.GONE, item(a, "doneText").getVisibility());
+        a.finish();
+    }
+
     @Test public void bedMeshOpensWhileCloudLevelingDisablesMotion() throws Exception {
         Rig rig = rig("dark", 5);
         rig.service.cloudStatus.getJSONObject("machine_status").put("sub_status", BedMesh.PROBING);

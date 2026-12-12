@@ -14,6 +14,7 @@ import org.json.JSONObject;
 public final class CloudControl implements AutoCloseable {
     /** Agora app ID from the SDK (src/cloud/services/rtm_service.cpp). */
     public static final String AGORA_APP_ID = "d035320941e34cd5bc4ec106eff05580";
+    static final String ACK_WAIT = "Printer acknowledged through the cloud. Waiting for its status to update.";
     static final String OUTCOME_UNKNOWN = "The command may or may not have reached the printer; it was not repeated. Check the printer's status.";
     static final String CONTROL_DISCONNECTED = "The cloud command connection dropped. It will reconnect on the next action.";
     static final long REPLY_TIMEOUT_MS = 10_000, IDLE_CLOSE_MS = 120_000;
@@ -369,7 +370,7 @@ public final class CloudControl implements AutoCloseable {
         // with its data alone.
         boolean changing = Cc2Codec.changing(wait.method);
         int code = result.has("error_code") ? result.optInt("error_code", -1) : changing ? -1 : 0;
-        if (code == 0) finish(wait, true, "Printer acknowledged through the cloud. Waiting for its status to update.", result);
+        if (code == 0) finish(wait, true, ACK_WAIT, result);
         else if (!result.has("error_code")) finish(wait, false, "The printer's reply through the cloud did not say whether it worked." + (changing ? " " + OUTCOME_UNKNOWN : ""));
         else finish(wait, false, PrinterErrors.code(code));
     }

@@ -1688,6 +1688,7 @@ public final class PrinterService extends Service {
             if (!offThreadNoted) { offThreadNoted = true; Diagnostics.note(MainThreadWatch.AREA, "a status change came from a background thread (" + Thread.currentThread().getName() + ", in: " + MainThreadWatch.frames(Thread.currentThread().getStackTrace()) + "); handed to the screen thread"); }
             main.post(this::changed); return;
         }
+        if (CloudControl.ACK_WAIT.equals(feedback) && usingCloud() && cloudFresh()) feedback = "";
         // The log keeps every change of the connection line, the cloud's online state and each message shown to the user.
         if (!connection.equals(loggedConnection)) { loggedConnection = connection; Diagnostics.note(Diagnostics.CONNECTION, Diagnostics.scrub(connection)); }
         if (cloudOnline != loggedOnline && usingCloud()) { loggedOnline = cloudOnline; Diagnostics.note(Diagnostics.CONNECTION, "Elegoo cloud says the printer is " + (cloudOnline == 1 ? "online" : cloudOnline == 0 ? "offline" : "of unknown state")); }
@@ -1792,6 +1793,11 @@ public final class PrinterService extends Service {
     static final long CLOUD_ACK_SETTLE_MS = 5_000;
     static boolean cloudSettled(long checkedAt, long ackAt) { return ackAt == 0 || checkedAt > ackAt + CLOUD_ACK_SETTLE_MS; }
     private long cloudAckAt;
+    // Only the controls are locked during the short acknowledgement window.
+    boolean cloudSettling() {
+        return cloudAckAt > 0 && System.currentTimeMillis() - cloudAckAt <= CLOUD_ACK_SETTLE_MS
+            && cloudOnline == 1 && cloudStatus.length() > 0 && cloudCheckedAt > System.currentTimeMillis() - 60_000;
+    }
     /** Cloud data is shown only when there is no local session. */
     public boolean usingCloud() { return !wanted && cloudSignedIn && !cloudSerial.isEmpty(); }
 
@@ -2064,9 +2070,9 @@ public final class PrinterService extends Service {
                     if (destroyed || cloudApi != api || !targetSerial.equals(cloudSerial)) return;
                     if (query) { if (acknowledged) handleQuery(method, params, result); else handleQueryError(method, text); changed(); return; }
                     Diagnostics.note(Diagnostics.COMMANDS, "Elegoo cloud: " + Cc2Codec.name(method) + (acknowledged ? " acknowledged" : " not acknowledged") + ": " + Diagnostics.scrub(text));
+                    if (acknowledged) cloudAckAt = System.currentTimeMillis();
                     feedback = text; changed();
                     if (method == Cc2Codec.DELETE && acknowledged) handleQuery(method, params, result);
-                    if (acknowledged) cloudAckAt = System.currentTimeMillis();
                     // Refresh status once the acknowledgement has settled so the result shows; nothing is retried.
                     main.removeCallbacks(cloudPoll); main.postDelayed(cloudPoll, acknowledged ? CLOUD_ACK_SETTLE_MS + 500 : 2000);
                 });
