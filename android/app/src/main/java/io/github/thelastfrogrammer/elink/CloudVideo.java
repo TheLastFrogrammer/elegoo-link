@@ -45,16 +45,24 @@ final class CloudVideo {
     private long startedAt; private String lastLogged = "";
     /** How this video is named in the camera log and as a picture source; a one-shot visit keeps one picture and ends. */
     private String label = "Print tab cloud video"; private boolean oneShot; private Runnable afterPicture;
-    /**
-     * Joins in a row (any cloud video in this app run) where the printer never joined its channel. Two or more mean its camera
-     * service is probably stuck (a printer restart fixed it on a real CC2); a video that plays resets it.
-     */
-    private static volatile int emptyStreak; private static volatile long emptyAt;
-    static int emptyStreak() { return emptyStreak; }
+    // A failure on one printer must not block picture visits on another.
+    static final class Misses {
+        private final java.util.Map<String, Long> last = new java.util.HashMap<>();
+        private final java.util.Map<String, Integer> count = new java.util.HashMap<>();
+        int recent(String sn, long now) {
+            return now - at(sn) < 30 * 60_000L ? count.getOrDefault(sn, 0) : 0;
+        }
+        long at(String sn) { return last.getOrDefault(sn, 0L); }
+        void missed(String sn, long now) { count.put(sn, recent(sn, now) + 1); last.put(sn, now); }
+        void clear(String sn) { count.remove(sn); last.remove(sn); }
+    }
+    private static final Misses misses = new Misses();
+    static int emptyStreak(String serial) { return misses.recent(serial, android.os.SystemClock.elapsedRealtime()); }
+    static void pictureReceived(String serial) { misses.clear(serial); }
     /** Watched cloud videos (not picture visits) started and not yet stopped, on any screen: a visit waits while one holds the channel. */
     private static int watching; private boolean counted;
     static boolean watched() { return watching > 0; }
-    static long emptyAt() { return emptyAt; }
+    static long emptyAt(String serial) { return misses.at(serial); }
     private long since() { return android.os.SystemClock.elapsedRealtime() - startedAt; }
     private void log(String text) { if (text.equals(lastLogged)) return; lastLogged = text; Diagnostics.note(Diagnostics.CAMERA, label + ": " + Diagnostics.scrub(text)); }
     private final Runnable pictureTick = new Runnable() { public void run() {
@@ -160,7 +168,7 @@ final class CloudVideo {
                     String text = message.optString("text"); if (text.isEmpty()) break;
                     log("page: " + text + " (" + since() + " ms)");
                     // Like Elegoo's page, one more try when no video came: leave the channel and join again with the same access.
-                    if (text.startsWith("The printer is not sending")) { emptyStreak++; emptyAt = android.os.SystemClock.elapsedRealtime(); }
+                    if (text.startsWith("The printer is not sending")) { misses.missed(serial, android.os.SystemClock.elapsedRealtime()); }
                     if (text.startsWith("The printer is not sending") && !retried && !oneShot && web != null) {
                         retried = true; started = false; log("no video; leaving and joining once more");
                         listener.status("No video yet. Trying once more…", false);
@@ -170,7 +178,7 @@ final class CloudVideo {
                 }
                 case "playing":
                     if (!playing) {
-                        playing = true; emptyStreak = 0; log("video playing after " + since() + " ms");
+                        playing = true; pictureReceived(serial); log("video playing after " + since() + " ms");
                         // A visit waits a moment for a sharp frame, then keeps one picture; a watched video keeps them on the interval.
                         if (oneShot) main.postDelayed(() -> { if (web != null && !stopped) web.evaluateJavascript("snapshot(true)", null); }, 1_500);
                         else main.postDelayed(pictureTick, 1_500);

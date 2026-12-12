@@ -25,7 +25,11 @@ public class CloudControlTest {
             if (failLogin) throw new IOException("Could not sign in to cloud control through the cloud (LOGIN_REJECTED).");
             this.events = events;
         }
-        public void subscribe(String channel) { calls.add("subscribe " + channel); }
+        boolean dropSubscribe;
+        public void subscribe(String channel) throws IOException {
+            calls.add("subscribe " + channel);
+            if (dropSubscribe) throw new CloudControl.LinkDisconnected();
+        }
         public void publish(String channel, String text) throws IOException {
             publishedAt.add(System.nanoTime()); calls.add("publish " + channel);
             if (failPublish) throw new CloudControl.LinkDisconnected();
@@ -165,6 +169,28 @@ public class CloudControlTest {
         assertEquals(Cc2Codec.PAUSE, new JSONObject(take(links.get(1))[1]).getInt("method"));
         assertTrue(stale.closed);
         assertTrue(stale.published.isEmpty());
+    }
+
+    @Test public void subscriptionLossGetsOneNewSessionBeforeAnyPublish() throws Exception {
+        for (boolean repeated : new boolean[]{false, true}) {
+            List<FakeLink> attempts = new CopyOnWriteArrayList<>();
+            CloudControl control = new CloudControl(() -> new CloudApi.AgoraCredential("12345", "user", "token"),
+                () -> {
+                    FakeLink link = new FakeLink();
+                    link.dropSubscribe = attempts.isEmpty() || repeated;
+                    attempts.add(link);
+                    return link;
+                }, worker, 5000, 60000);
+            Replies replies = new Replies();
+            control.send("SN818", Cc2Codec.request(0, Cc2Codec.PAUSE), replies);
+            if (repeated) assertTrue(replies.take().contains("not sent"));
+            else { waitFor(() -> attempts.size() == 2); take(attempts.get(1)); }
+            assertEquals(2, attempts.size());
+            assertTrue(attempts.get(0).closed);
+            assertTrue(attempts.get(0).publishedAt.isEmpty());
+            assertEquals(repeated ? 0 : 1, attempts.get(1).publishedAt.size());
+            control.close();
+        }
     }
 
     @Test public void publishDisconnectDoesNotReplayAnAttemptedCommand() throws Exception {

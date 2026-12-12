@@ -67,7 +67,7 @@ final class PictureVisits {
         boolean pictureDue = p.recorder != null && p.recorder.pictureDue(now);
         boolean enabled = settings.getBoolean(PREF, true), open = videoOpen.getAsBoolean(), local = p.ready() || !p.usingCloud(), fresh = p.cloudFresh(),
             alongside = p.localCamera() || ExtraCameras.forPictures(p) != null, online = p.cloudOnline == 1, agreed = settings.getBoolean("cloudControlUnderstood", false), held = CloudCameraActivity.holdsChannel();
-        if (due(enabled, open, local, fresh, alongside, online, agreed, held, CloudVideo.emptyStreak(), now - CloudVideo.emptyAt(), pictureDue)) {
+        if (due(enabled, open, local, fresh, alongside, online, agreed, held, CloudVideo.emptyStreak(p.cloudSerial), now - CloudVideo.emptyAt(p.cloudSerial), pictureDue)) {
             ViewGroup into = host.attach();
             if (into == null) { waitingFor(host.why()); return; }
             waitingFor(""); start(p, into); return;
@@ -75,7 +75,7 @@ final class PictureVisits {
         boolean recording = p.recorder != null && p.recorder.current() != null;
         // The first reason that applies, in the order due() checks them; "no picture due" is the normal state and not noted.
         waitingFor(!enabled ? "turned off in Settings" : open ? "" : local ? "" : !fresh ? "no fresh status from the cloud" : alongside ? "" : !online ? "the cloud says the printer is offline"
-            : !agreed ? "cloud control not agreed yet" : held ? "" : CloudVideo.emptyStreak() >= 2 && now - CloudVideo.emptyAt() < 30 * 60_000L ? "the printer's camera did not answer twice; trying again in 30 minutes"
+            : !agreed ? "cloud control not agreed yet" : held ? "" : CloudVideo.emptyStreak(p.cloudSerial) >= 2 && now - CloudVideo.emptyAt(p.cloudSerial) < 30 * 60_000L ? "the printer's camera did not answer twice; trying again in 30 minutes"
             : !recording ? "no print is being recorded" : "");
     } };
 

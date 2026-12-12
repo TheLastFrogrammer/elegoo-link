@@ -5,6 +5,16 @@ import org.junit.Test;
 
 /** The cloud camera's messages in plain words, with the next step for each problem. */
 public class CloudCameraExplainTest {
+    @Test public void videoMissesExpireAndStayWithTheirPrinter() {
+        CloudVideo.Misses history = new CloudVideo.Misses();
+        history.missed("A", 10); history.missed("A", 20);
+        assertEquals(2, history.recent("A", 30));
+        assertEquals(0, history.recent("B", 30));
+        history.missed("B", 30); history.clear("B");
+        assertEquals(0, history.recent("B", 31));
+        assertEquals(0, history.recent("A", 20 + 30 * 60000));
+    }
+
     @Test public void noVideoNamesTheCheckAndTheNextStep() {
         String text = CloudCameraActivity.explain("The printer is not sending video. It may be off, offline, or its camera may be disabled.");
         assertTrue(text, text.startsWith("No video from the printer."));

@@ -272,6 +272,13 @@ public final class CloudControl implements AutoCloseable {
             if (reason.isEmpty()) return;
             endedOutside(previous, reason);
         }
+        // A transport loss during login/subscribe is unambiguous. Try one fresh session
+        // before dispatch. A publish failure must never come back through this path.
+        try { openSession(); }
+        catch (LinkDisconnected lost) { openSession(); }
+    }
+
+    private void openSession() throws IOException {
         CloudApi.AgoraCredential credential = credentials.get();
         Link created = factory.create();
         try {
@@ -282,7 +289,9 @@ public final class CloudControl implements AutoCloseable {
                 public void ended(String reason) { worker.execute(() -> endedOutside(created, reason)); }
             });
             created.subscribe(credential.userId);
-            if (!created.disconnectedReason().isEmpty()) throw new IOException(created.disconnectedReason());
+            String reason = created.disconnectedReason();
+            if (CONTROL_DISCONNECTED.equals(reason)) throw new LinkDisconnected();
+            if (!reason.isEmpty()) throw new IOException(reason);
         } catch (IOException error) { created.close(); throw error; }
         synchronized (this) { link = created; userId = credential.userId; ended = ""; }
     }

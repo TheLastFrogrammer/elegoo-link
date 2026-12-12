@@ -342,12 +342,14 @@ public final class PrinterService extends Service {
             } catch (Exception failure) { error = failure.getClass().getSimpleName(); }
             CloudApi.AgoraCredential credential = issued; String refused = error;
             main.post(() -> {
-                if (destroyed) return;
+                if (destroyed || !usingCloud() || !serial.equals(cloudSerial) || CloudVideo.watched() || CloudCameraActivity.holdsChannel()) return;
                 if (refused != null) { Diagnostics.note(Diagnostics.CAMERA, "background cloud picture: camera access not issued (" + Diagnostics.scrub(refused) + ")"); return; }
                 int uid; try { uid = (int) Long.parseLong(credential.rtcUserId.trim()); } catch (NumberFormatException odd) { Diagnostics.note(Diagnostics.CAMERA, "background cloud picture: the camera access has an unexpected user id"); return; }
                 boolean started = CloudFrameGrab.start(this, CloudControl.AGORA_APP_ID, serial, credential.rtcToken, uid, 35_000, (jpeg, what) -> {
+                    if (destroyed || !usingCloud() || !serial.equals(cloudSerial)) return;
                     long at = SystemClock.elapsedRealtime();
                     if (jpeg != null) {
+                        CloudVideo.pictureReceived(serial);
                         boolean kept = keepPicture(jpeg, at, PrintRecorder.PRINTER_CAMERA, "a background cloud picture");
                         if (!nativeWorked || nativeEmpty > 0) Diagnostics.note(Diagnostics.CAMERA, "background cloud picture: " + what + (kept ? "" : ", not kept"));
                         nativeWorked = true; nativeEmpty = 0; return;
@@ -1710,13 +1712,16 @@ public final class PrinterService extends Service {
     public boolean cloudBackground() { return getSharedPreferences("workshop-settings", MODE_PRIVATE).getBoolean("cloudBackground", false) && cloudAccountPresent(); }
     /** Called after the setting changes or the account changes, while the app is visible. */
     public void cloudSettingsChanged() {
-        if (!ready()) fileJobs.clear();
+        if (!ready()) { fileJobs.clear(); queryBusy.clear(); }
         // A new sign-in or printer: answers still on their way from the old one are dropped (they check cloudApi), its
         // command channel is closed, and nothing it reported counts as fresh any more.
         cloudApi = null;
-        stopLive(); cloudBedMesh.reset();
+        stopLive(); cloudBedMesh.reset(); leaveCloudPictures();
+        nativeNextAt = 0; nativeEmpty = 0; nativeWorked = false;
         if (cloudControl != null) { cloudControl.close(); cloudControl = null; }
-        cloudStatus = new JSONObject(); cloudCheckedAt = 0; if (!ready()) filesAt = 0;
+        cloudStatus = new JSONObject(); cloudCheckedAt = cloudAckAt = cloudReportedAt = 0;
+        cloudOnlineSignal = false; cloudOnline = -1; cloudSerial = "";
+        if (!ready()) filesAt = 0;
         if (cloudBackground() && !wanted) startMonitoring();
         else if (!wanted && foreground) { stopForeground(STOP_FOREGROUND_REMOVE); foreground = false; stopSelf(); }
         main.removeCallbacks(cloudPoll); main.post(cloudPoll);
@@ -1755,6 +1760,21 @@ public final class PrinterService extends Service {
         return onlineState(reported, previous, reportedAt, nowMs);
     }
     private boolean endpointDisagreementNoted;
+    private final CloudMerge cloudFields = new CloudMerge();
+    private boolean rollbackNoted;
+    /** Logs once when a periodic read would have taken the print's progress or time left back to an older value. */
+    private void noteRollback(JSONObject live, JSONObject polled, JSONObject kept) {
+        if (rollbackNoted) return;
+        JSONObject lm = live.optJSONObject("machine_status"), pm = polled.optJSONObject("machine_status"), lp = live.optJSONObject("print_status"), pp = polled.optJSONObject("print_status");
+        String what = "";
+        if (lm != null && pm != null && lm.has("progress") && pm.optInt("progress", -1) != lm.optInt("progress", -1)) what += "progress " + pm.optInt("progress", -1) + " (live " + lm.optInt("progress", -1) + ")";
+        if (lp != null && pp != null && lp.has("remaining_time_sec") && pp.optLong("remaining_time_sec", -1) != lp.optLong("remaining_time_sec", -1))
+            what += (what.isEmpty() ? "" : ", ") + "time left " + pp.optLong("remaining_time_sec", -1) + " s (live " + lp.optLong("remaining_time_sec", -1) + " s)";
+        if (what.isEmpty()) return;
+        rollbackNoted = true;
+        JSONObject km = kept.optJSONObject("machine_status");
+        Diagnostics.note(Diagnostics.STATUS, "a periodic cloud read had older values than live updates (" + what + "); kept " + (km != null && lm != null && km.optInt("progress", -1) == lm.optInt("progress", -1) ? "the live ones" : "the read's newer ones"));
+    }
     static int onlineState(int reported, int previous, long reportedAt, long nowMs) {
         if (reported == 0 || reported == 1) return reported;
         boolean recent = reportedAt > 0 && nowMs - CloudApi.seconds(reportedAt) * 1000 < REPORT_RECENT_MS;
@@ -1786,7 +1806,7 @@ public final class PrinterService extends Service {
         if (wanted || !(visible || background || capturing)) { cloudPolling = false; stopLive(); return; }
         cloudPolling = true;
         // With live pushes, polling is only a consistency check.
-        main.postDelayed(cloudPoll, cloudLiveOn ? 60_000 : visible ? CLOUD_VISIBLE_POLL_MS : CLOUD_BACKGROUND_POLL_MS);
+        main.postDelayed(cloudPoll, cloudLiveOn ? 45_000 : visible ? CLOUD_VISIBLE_POLL_MS : CLOUD_BACKGROUND_POLL_MS);
         cloudWorker.execute(() -> {
             CloudLogin.Account account;
             try { account = cloudAccounts.load(); } catch (Exception error) { account = null; }
@@ -1819,7 +1839,7 @@ public final class PrinterService extends Service {
                     boolean same = found.serial.equals(cloudSerial);
                     cloudName = found.name; cloudModel = found.model; cloudSerial = found.serial;
                     int onlineBefore = cloudOnline;
-                    if (!same) { cloudReportedAt = 0; cloudOnlineSignal = false; cloudBedMesh.reset(); }
+                    if (!same) { cloudStatus = new JSONObject(); cloudCheckedAt = cloudAckAt = 0; cloudReportedAt = 0; cloudOnlineSignal = false; cloudBedMesh.reset(); cloudFields.reset(); }   // another printer: nothing live to keep
                     if (reported != null && reported.reportedAt > 0) cloudReportedAt = Math.max(cloudReportedAt, CloudApi.seconds(reported.reportedAt) * 1000);
                     boolean live = same && cloudLiveOn;
                     cloudOnline = polledOnline(reportedOnline, same ? cloudOnline : -1, cloudReportedAt, System.currentTimeMillis(), live);
@@ -1832,7 +1852,15 @@ public final class PrinterService extends Service {
                     if (cloudOnline != onlineBefore) Diagnostics.note(Diagnostics.FILES, "cloud printer online state " + onlineBefore + " -> " + cloudOnline + " (online endpoint said " + reportedOnline + ")");
                 }
                 if (reported != null) {
-                    cloudStatus = reported.status; cloudCheckedAt = System.currentTimeMillis();
+                    // While live updates are connected the status they built is newer than most stored fields: keep a live
+                    // value unless the read's copy was reported after that field's last update (CloudMerge).
+                    JSONObject read = reported.status;
+                    if (cloudLiveOn && found != null) try {
+                        JSONObject kept = cloudFields.reconcile(cloudStatus, read, reported.fieldAt);
+                        noteRollback(cloudStatus, read, kept);
+                        read = kept;
+                    } catch (JSONException unreadable) { }
+                    cloudStatus = read; cloudCheckedAt = System.currentTimeMillis();
                     if (!wanted && cloudOnline == 1) try {
                         boolean beforeMesh = cloudBedMesh.active();
                         saveMesh(cloudBedMesh.snapshot(cloudSerial, reported, cloudCheckedAt));
@@ -1842,7 +1870,7 @@ public final class PrinterService extends Service {
                         }
                     } catch (JSONException ignored) { }
                     // Local alerts take precedence while connected locally.
-                    if (!wanted && cloudOnline == 1 && cloudReportRecent()) { alertChoices(); showAlert(cloudAlerts.update(reported.status), cloudName); showAlert(watched(cloudWatch, reported.status), cloudName); record(reported.status, "cloud", cloudName); }
+                    if (!wanted && cloudOnline == 1 && cloudReportRecent()) { alertChoices(); showAlert(cloudAlerts.update(read), cloudName); showAlert(watched(cloudWatch, read), cloudName); record(read, "cloud", cloudName); }
                 } else if (found == null) { cloudSerial = ""; cloudStatus = new JSONObject(); }
                 changed(); updateNotification(false);
             });
@@ -1868,7 +1896,7 @@ public final class PrinterService extends Service {
                     if (destroyed || wanted || !cloudSignedIn || !serial.equals(cloudSerial) || !currentLive(this)) return;
                     try {
                         JSONObject merged = new JSONObject(cloudStatus.toString()); Cc2Codec.merge(merged, partial);
-                        cloudStatus = merged; cloudCheckedAt = System.currentTimeMillis();
+                        cloudStatus = merged; cloudCheckedAt = System.currentTimeMillis(); cloudFields.received(partial, cloudCheckedAt);
                         boolean beforeMesh = cloudBedMesh.active();
                         saveMesh(cloudBedMesh.delta(serial, partial, merged, cloudCheckedAt));
                         if (cloudBedMesh.active()) {
@@ -1886,7 +1914,7 @@ public final class PrinterService extends Service {
                 }); }
                 public void online(String serial, boolean online) { main.post(() -> { if (currentLive(this) && serial.equals(cloudSerial)) { if (!online) cloudBedMesh.interrupted(); cloudOnline = online ? 1 : 0; cloudOnlineSignal = online; if (online) cloudReportedAt = System.currentTimeMillis(); changed(); } }); }
                 public void state(String text, boolean live) { main.post(() -> { if (!currentLive(this)) return;
-                    if (!live) cloudBedMesh.interrupted();
+                    if (!live) { cloudBedMesh.interrupted(); cloudFields.reset(); }
                     cloudLiveOn = live; cloudLiveState = text; changed(); }); }
                 };
                 cloudLive = new CloudLive(cloudLiveListener);
@@ -1969,7 +1997,7 @@ public final class PrinterService extends Service {
         synchronized (cloudLiveLock) { cloudLiveListener = null; live = cloudLive; cloudLive = null; }
         main.removeCallbacks(cloudMeshTimeout);
         cloudBedMesh.interrupted();
-        cloudLiveOn = false; cloudLiveAttempt = 0;
+        cloudLiveOn = false; cloudLiveAttempt = 0; cloudFields.reset();
         if (live != null) cloudWorker.execute(live::close);
     }
 
@@ -2028,10 +2056,12 @@ public final class PrinterService extends Service {
         ensureCloudControl();
         if (!query) { feedback = "Requesting through the Elegoo cloud…"; Diagnostics.note(Diagnostics.COMMANDS, "Elegoo cloud: " + Cc2Codec.name(method) + " requested"); }
         JSONObject params = request.optJSONObject("params") == null ? new JSONObject() : request.optJSONObject("params");
-        cloudControl.send(cloudSerial, request, new CloudControl.Reply() {
+        String targetSerial = cloudSerial;
+        cloudControl.send(targetSerial, request, new CloudControl.Reply() {
             public void done(boolean acknowledged, String text) { done(acknowledged, text, new JSONObject()); }
             public void done(boolean acknowledged, String text, JSONObject result) {
                 main.post(() -> {
+                    if (destroyed || cloudApi != api || !targetSerial.equals(cloudSerial)) return;
                     if (query) { if (acknowledged) handleQuery(method, params, result); else handleQueryError(method, text); changed(); return; }
                     Diagnostics.note(Diagnostics.COMMANDS, "Elegoo cloud: " + Cc2Codec.name(method) + (acknowledged ? " acknowledged" : " not acknowledged") + ": " + Diagnostics.scrub(text));
                     feedback = text; changed();

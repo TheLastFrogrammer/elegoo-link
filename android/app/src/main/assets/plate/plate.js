@@ -506,6 +506,19 @@
     drawGimbal(viewProj);
     gl.bindVertexArray(null);
     updateTags(issues, viewProj);
+    placeFront(viewProj);
+  }
+  // "Front" just outside the middle of the bed's front edge (Y = 0 side), so it is clear which way the plate faces.
+  const frontLabel = document.getElementById("front");
+  function placeFront(viewProj) {
+    if (!frontLabel) return;
+    const b = boxOf(scene.bed) || [0, 0, 256, 256];
+    const c = transform(viewProj, [(b[0] + b[2]) / 2, b[1] - 8, 0], 1);
+    if (c[3] <= 0.001) { frontLabel.style.display = "none"; return; }
+    const x = (c[0] / c[3] * 0.5 + 0.5) * canvas.clientWidth, y = (0.5 - c[1] / c[3] * 0.5) * canvas.clientHeight;
+    const inside = x > 20 && x < canvas.clientWidth - 20 && y > 10 && y < canvas.clientHeight - 10;
+    frontLabel.style.display = inside ? "block" : "none";
+    frontLabel.style.left = x + "px"; frontLabel.style.top = y + "px";
   }
   let ringVao, ringBuffer;
   function ring(r, gap, width, colour) {
@@ -697,7 +710,7 @@
     else if (kind === "z") { const turn = Math.round(wrap(now - reading) / 5) * 5; p.rotation = wrap(start.rotation + turn); text = "Turn " + turn + "°"; }
     else if (kind === "s") {
       if (reading < 1) return;
-      p.scale = Math.max(0.02, Math.min(50, Math.round(start.scale * now / reading * 100) / 100)); text = "Scale " + Math.round(p.scale * 100) + " %";
+      p.scale = Math.max(start.scale / 100, Math.min(start.scale * 100, Number((start.scale * now / reading).toPrecision(3)))); text = "Scale " + Number((p.scale * 100).toPrecision(3)) + " %";
     } else {
       let tilt = Math.round(wrap(now - reading) / 5) * 5; if (kind === "ty") tilt = -tilt;
       setOrientation(p, mul3(axisTurn(kind === "tx" ? "x" : "y", tilt), orientation(start)));
@@ -897,7 +910,8 @@
       return JSON.stringify({ x: p.x, y: p.y, w: r[2] - r[0], d: r[3] - r[1], bed: boxOf(scene.bed) || [0, 0, 256, 256], others });
     },
     setTheme(next) { for (const key of Object.keys(next)) if (key in theme) theme[key] = next[key];
-      document.body.style.setProperty("--bg", "rgb(" + theme.background.map((c) => Math.round(c * 255)).join(",") + ")"); redraw(); },
+      document.body.style.setProperty("--bg", "rgb(" + theme.background.map((c) => Math.round(c * 255)).join(",") + ")");
+      document.body.style.setProperty("--muted", theme.background[0] + theme.background[1] + theme.background[2] < 1.5 ? "#9fb3bb" : "#5a6d76"); redraw(); },
     setPlacements(list) {
       // Arranged: each box goes where its copy went, turned with it.
       const before = scene.placements, rides = scene.supports.map((b) => { const i = owner(b); return i >= 0 ? { b, i, p: Object.assign({}, before[i]) } : null; }).filter(Boolean);
@@ -915,10 +929,10 @@
     /** Moves the selected model by a distance in mm, as dragging does: rounded to 0.1 mm, problems checked by changed(). */
     move(dx, dy) { const p = current(); if (!p || !isFinite(dx) || !isFinite(dy)) return; const list = riders(selected); p.x = Math.round((p.x + dx) * 10) / 10; p.y = Math.round((p.y + dy) * 10) / 10; carry(list, p); changed(); },
     rotate(degrees) { const p = current(); if (!p) return; p.rotation = ((p.rotation + degrees) % 360 + 540) % 360 - 180; changed(); },
-    setScale(scale) { const p = current(); if (!p || !(scale > 0.001)) return; p.scale = scale; changed(); },
+    setScale(scale) { const p = current(); if (!p || !(scale > 0 && isFinite(scale))) return; p.scale = scale; changed(); },
     /** Per-axis stretch of the selected copy (1 = as is); all three at 1 removes it. */
     setStretch(x, y, z) {
-      const p = current(); if (!p || ![x, y, z].every((v) => v > 0.001 && v < 1000)) return;
+      const p = current(); if (!p || ![x, y, z].every((v) => v > 0 && isFinite(v))) return;
       if (x === 1 && y === 1 && z === 1) delete p.stretch; else p.stretch = [x, y, z];
       changed();
     },

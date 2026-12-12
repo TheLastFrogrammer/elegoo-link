@@ -76,8 +76,8 @@ public final class PlateActivity extends Activity {
         selectedLabel.setMaxLines(3); selectedLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
         status.setPadding(0, ui.dp(2), 0, ui.dp(2)); selectedLabel.setPadding(0, ui.dp(2), 0, ui.dp(2));
         LinearLayout turn = ui.row(panel);
-        rotateLeft = ui.rowButton(turn, "Left 15°", () -> js("plate.rotate(15)"), false);
-        rotateRight = ui.rowButton(turn, "Right 15°", () -> js("plate.rotate(-15)"), false);
+        rotateLeft = ui.rowButton(turn, "Turn ↺ 15°", () -> js("plate.rotate(15)"), false);
+        rotateRight = ui.rowButton(turn, "Turn ↻ 15°", () -> js("plate.rotate(-15)"), false);
         copyButton = ui.rowButton(turn, "Copy", () -> js("plate.duplicate()"), false);
         more = ui.rowButton(turn, "More…", this::moreDialog, false);
         // The compact panel keeps its buttons' text to at most 1.3x so the 3D view stays large; longer labels wrap onto a second line.
@@ -132,7 +132,7 @@ public final class PlateActivity extends Activity {
     }
 
     private void leave() {
-        if (placements.length() == 0) { status.setText("Put at least one model in the layout, or go back to the Slice screen with Arrange."); status.setTextColor(ui.error); return; }
+        if (placements.length() == 0) { status.setText("Every copy was removed, so there is nothing to slice. Back returns to the Slice screen with the last layout that had a model."); status.setTextColor(ui.error); return; }
         setResult(RESULT_OK, result());
         finish();
     }
@@ -173,9 +173,9 @@ public final class PlateActivity extends Activity {
                     if (isDestroyed()) return;
                     scene = built; placements = initial; sceneReady = true;
                     int unfit = layout.optInt("unfit");
-                    status.setText(unfit > 0 ? (unfit == 1 ? "One model is" : unfit + " models are") + " too big to fit the bed, so they sit in the middle. Select one, open More…, choose Scale…, then tap Fit to the bed; or turn on shrinking in Arrange options on the Slice screen."
-                        : layout.optDouble("shrunk", 1) < 0.999 ? "Every model was shrunk to " + Math.round(layout.optDouble("shrunk") * 100) + " % so all of them fit (Arrange options on the Slice screen)."
-                        : layout.optBoolean("kept_layout") ? "Layout from the project. Drag to move; use two fingers to zoom and turn the view." : "Drag a model to move it, or use its handles: arrows move, rings turn and tilt, the yellow square scales. One finger turns the view, two fingers zoom and pan.");
+                    status.setText(unfit > 0 ? (unfit == 1 ? "One model is" : unfit + " models are") + " too big to fit the bed, so they sit in the middle. Select one, then More… › Scale… › Fit to the bed. Or let Arrange shrink everything: Slice screen › More… › Arrange options."
+                        : layout.optDouble("shrunk", 1) < 0.999 ? "Every model was shrunk to " + Math.round(layout.optDouble("shrunk") * 100) + " % so all of them fit (Slice screen › More… › Arrange options)."
+                        : (layout.optBoolean("kept_layout") ? "Layout from the project. " : "") + "Tap a model to select it; its handles: arrows move, rings turn and tilt, the yellow square scales.");
                     status.setTextColor(unfit > 0 ? ui.error : ui.muted);
                     load();
                 });
@@ -290,16 +290,35 @@ public final class PlateActivity extends Activity {
         if (selected < 0 || selected >= placements.length()) return;
         JSONObject p = placements.optJSONObject(selected); JSONArray k = p.optJSONArray("stretch");
         LinearLayout body = new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(ui.dp(24), ui.dp(8), ui.dp(24), 0);
-        EditText all = percentField(body, "Even scale (all axes)", p.optDouble("scale", 1) * 100);
-        ui.label(body, "Makes the whole model bigger or smaller, keeping its shape. 100 = original size.", 13, ui.muted, false);
         android.app.AlertDialog[] dialog = new android.app.AlertDialog[1];
-        ui.label(body, "Too big for the bed? One tap shrinks it to fit.", 13, ui.muted, false);
-        ui.button(body, "Fit to the bed", () -> { dialog[0].dismiss(); web.evaluateJavascript("plate.fitToBed()", value -> {
-            status.setText("Fitted to the bed and the printer height, and moved to the middle."); status.setTextColor(ui.muted); }); }, false);
-        ui.label(body, "Then each axis, on top of the even scale. 100 = unchanged. Z is height.", 13, ui.muted, false);
-        EditText[] axes = new EditText[3]; String[] names = {"X (width)", "Y (depth)", "Z (height)"};
-        for (int i = 0; i < 3; i++) axes[i] = percentField(body, names[i], k == null ? 100 : k.optDouble(i, 1) * 100);
+        // Typed scales first (even, then each axis side by side), then the one-tap fixes.
+        EditText all = percentField(body, "Even scale, % (100 = original size)", p.optDouble("scale", 1) * 100); all.setContentDescription("Even scale in percent");
+        ui.label(body, "Each axis, % (on top of the even scale; Z is height)", 13, ui.ink, false);
+        LinearLayout axisRow = ui.row(body);
+        EditText[] axes = new EditText[3]; String[] names = {"X (width)", "Y (depth)", "Z (height)"}, shortNames = {"X", "Y", "Z"};
+        for (int i = 0; i < 3; i++) {
+            LinearLayout column = new LinearLayout(this); column.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, -2, 1); if (i > 0) l.leftMargin = ui.dp(12); axisRow.addView(column, l);
+            axes[i] = percentField(column, shortNames[i], k == null ? 100 : k.optDouble(i, 1) * 100); axes[i].setContentDescription(names[i] + " in percent");
+        }
         ui.button(body, "Size in millimetres…", () -> { dialog[0].dismiss(); sizeDialog(); }, false);
+        section(body, "One tap");
+        ui.button(body, "Fit to the bed (shrinks it if too big)", () -> { dialog[0].dismiss(); web.evaluateJavascript("plate.fitToBed()", value -> {
+            status.setText("Fitted to the bed and the printer height, and moved to the middle."); status.setTextColor(ui.muted); }); }, false);
+        ui.label(body, "Made in other units?", 13, ui.muted, false);
+        for (int r = 0; r < UNIT_FIXES.length; r += 3) {
+            LinearLayout row = ui.row(body);
+            for (int c = r; c < r + 3; c++) {
+                double factor = UNIT_FACTORS[c]; String label = UNIT_FIXES[c];
+                ui.rowButton(row, label, () -> {
+                    dialog[0].dismiss();
+                    double next = Double.parseDouble(String.format(Locale.ROOT, "%.6g", p.optDouble("scale", 1) * factor));
+                    if (!inRange(next)) { status.setText(RANGE_TEXT); status.setTextColor(ui.error); return; }
+                    js(selectScript(selected) + ";plate.setScale(" + number(next) + ")");
+                    status.setText("Converted " + label + ": even scale now " + percentText(next) + "."); status.setTextColor(ui.muted);
+                }, false).setTextSize(14);
+            }
+        }
         dialog[0] = new android.app.AlertDialog.Builder(this).setTitle("Scale " + name(selected)).setView(scrollOf(body))
             .setNegativeButton("Cancel", null).setPositiveButton("Set", (d, w) -> applyScale(all.getText().toString(), axes)).show();
     }
@@ -342,7 +361,7 @@ public final class PlateActivity extends Activity {
                     try { for (int i = 0; i < 3; i++) wanted[i] = Double.parseDouble(fields[i].getText().toString().trim()); }
                     catch (NumberFormatException e) { status.setText("Enter sizes in millimetres, such as 120 or 42.5."); status.setTextColor(ui.error); return; }
                     double[] result = resize(scale, stretch, size, wanted, keep.isChecked());
-                    if (result == null) { status.setText("Sizes must be between 0.1 and 1000 mm, and within 1%–2000% of the original."); status.setTextColor(ui.error); return; }
+                    if (result == null) { status.setText("Enter sizes above 0 mm."); status.setTextColor(ui.error); return; }
                     js(selectScript(which) + ";plate.setScale(" + number(result[0]) + ");plate.setStretch(" + number(result[1]) + "," + number(result[2]) + "," + number(result[3]) + ")");
                 }).show();
         });
@@ -353,16 +372,26 @@ public final class PlateActivity extends Activity {
      * otherwise each axis's stretch takes its own factor. Null when a size or the result is out of range.
      */
     static double[] resize(double scale, double[] stretch, double[] size, double[] wanted, boolean keep) {
-        for (double v : wanted) if (!(v >= 0.1 && v <= 1000)) return null;
+        for (double v : wanted) if (!(v > 0) || Double.isInfinite(v)) return null;
         double[] out = {scale, stretch[0], stretch[1], stretch[2]};
         if (keep) {
             double factor = 1;
             for (int i = 0; i < 3; i++) if (size[i] > 0 && Math.abs(wanted[i] - size[i]) > 0.05) { factor = wanted[i] / size[i]; break; }
             out[0] = Math.round(scale * factor * 1e6) / 1e6;
         } else for (int i = 0; i < 3; i++) if (size[i] > 0) out[i + 1] = Math.round(stretch[i] * wanted[i] / size[i] * 1e6) / 1e6;
-        for (int i = 0; i < 4; i++) if (!(out[i] >= 0.01 && out[i] <= 20)) return null;
+        for (int i = 0; i < 4; i++) if (!inRange(out[i])) return null;
         return out;
     }
+    /**
+     * Any scale above zero is taken: a file made in other units can need ×1000 (metres) or ÷1000 (micrometres), and the
+     * plate already says when a model is too big for the bed. The slice shares a large scale with the stretch (engineFactors).
+     */
+    static boolean inRange(double factor) { return factor > 0 && !Double.isInfinite(factor); }
+    static final String RANGE_WORDS = "above 0", RANGE_TEXT = "Enter a scale above 0%.";
+    /** One-tap fixes for a file in other units, applied on top of the current even scale. */
+    static final String[] UNIT_FIXES = {"in → mm", "cm → mm", "m → mm", "mm → in", "mm → cm", "mm → m"};
+    static final double[] UNIT_FACTORS = {25.4, 10, 1000, 1 / 25.4, 0.1, 0.001};
+    private static String percentText(double factor) { return (factor * 100 >= 10 ? String.format(Locale.ROOT, "%.0f%%", factor * 100) : new java.math.BigDecimal(factor * 100).round(new java.math.MathContext(3)).stripTrailingZeros().toPlainString() + "%"); }
     private ScrollView scrollOf(View body) { ScrollView scroll = new ScrollView(this); scroll.addView(body); return scroll; }
     private EditText percentField(LinearLayout parent, String label, double value) {
         ui.label(parent, label, 13, ui.ink, false);
@@ -376,7 +405,7 @@ public final class PlateActivity extends Activity {
         if (selected < 0) return;
         try {
             double percent = Double.parseDouble(text.trim()), x = Double.parseDouble(axes[0].getText().toString().trim()), y = Double.parseDouble(axes[1].getText().toString().trim()), z = Double.parseDouble(axes[2].getText().toString().trim());
-            for (double v : new double[] {percent, x, y, z}) if (v < 1 || v > 2000) { status.setText("Scale between 1% and 2000%."); status.setTextColor(ui.error); return; }
+            for (double v : new double[] {percent, x, y, z}) if (!inRange(v / 100)) { status.setText(RANGE_TEXT); status.setTextColor(ui.error); return; }
             js(scaleScript(percent, x, y, z));
         } catch (NumberFormatException invalid) { status.setText("Enter numbers, such as 80 or 112.5."); status.setTextColor(ui.error); }
     }
@@ -411,30 +440,45 @@ public final class PlateActivity extends Activity {
         boolean on = selected >= 0;
         boolean handles = viewChoices().getBoolean("handles", true), supports = viewChoices().getBoolean("supports", true);
         boolean meshOn = viewChoices().getBoolean("bedMesh", false);
-        String[] names = {"Select a model…", "Support blockers and enforcers…", "Move…", "Several copies…", "Filament…", "Turn 45° left", "Lay flat on a face", "Upright again", "Scale…", "Remove", "Model settings…",
-            handles ? "Hide the handles" : "Show the handles (move, turn, tilt, scale)",
-            supports ? "Hide where supports go" : "Show where supports go", "Reset view"};
-        if (bedMesh != null) {
-            // The bed's shape from the last levelling: shown on the plate, and used to find the selected model a flatter spot.
-            Button flat = ui.button(body, "Move to the flattest spot", () -> { dialog[0].dismiss(); flattest(); }, false); flat.setEnabled(on);
-            ui.button(body, meshOn ? "Hide the bed mesh on the plate" : "Show the bed mesh on the plate (blue lower, orange higher)", () -> {
-                dialog[0].dismiss(); viewChoices().edit().putBoolean("bedMesh", !meshOn).apply(); sendBedMesh(true); }, false);
-        }
-        Runnable[] actions = {this::selectDialog, this::supportsDialog, this::moveDialog, this::copiesDialog, this::filamentDialog, () -> js("plate.rotate(45)"), () -> { laying = true; js("plate.setLayMode(true)"); more.setText("Cancel lay flat");
-                status.setText("Tap the face of the model that should lie flat on the bed."); status.setTextColor(ui.teal); },
-            () -> js("plate.upright()"), this::scaleDialog, () -> js("plate.remove()"), this::editSelectedSettings,
-            () -> { viewChoices().edit().putBoolean("handles", !handles).apply(); applyViewChoices(); },
-            () -> { viewChoices().edit().putBoolean("supports", !supports).apply(); applyViewChoices();
-                if (!supports) { status.setText("Purple hatching: faces that will need support (facing down, less than " + Math.round(supportAngle) + "° from flat)." + (supportOn ? "" : " Supports are off for this slice: turn them on on the Slice screen.")); status.setTextColor(ui.muted); } },
-            () -> js("plate.resetCamera()")};
-        for (int i = 0; i < names.length; i++) {
-            Runnable action = actions[i];
-            Button b = ui.button(body, names[i], () -> { dialog[0].dismiss(); action.run(); }, false);
-            b.setEnabled(i <= 1 ? placements.length() > 0 : i >= names.length - 3 || on);
-        }
+        boolean any = placements.length() > 0;
+        Runnable layFlat = () -> { laying = true; js("plate.setLayMode(true)"); more.setText("Cancel lay flat");
+            status.setText("Tap the face of the model that should lie flat on the bed."); status.setTextColor(ui.teal); };
+        // Grouped: what changes the selected model, then the whole plate, then only the view. Short actions sit two to a row.
+        section(body, "This model");
+        grid(body, dialog, on, new String[] {"Move…", "Scale…", "Turn ↺ 45°", "Several copies…", "Lay flat on a face", "Upright again", "Filament…", "Model settings…"},
+            new Runnable[] {this::moveDialog, this::scaleDialog, () -> js("plate.rotate(45)"), this::copiesDialog, layFlat, () -> js("plate.upright()"), this::filamentDialog, this::editSelectedSettings});
+        // The bed's shape from the last levelling: used to find the selected model a flatter spot.
+        if (bedMesh != null) { Button flat = ui.button(body, "Move to the flattest spot", () -> { dialog[0].dismiss(); flattest(); }, false); flat.setEnabled(on); }
+        Button remove = ui.button(body, "Remove", () -> { dialog[0].dismiss(); js("plate.remove()"); }, false); remove.setEnabled(on);
+        if (on) remove.setTextColor(ui.error);
+        section(body, "Plate");
+        grid(body, dialog, any, new String[] {"Select a model…", "Support blockers and enforcers…"}, new Runnable[] {this::selectDialog, this::supportsDialog});
+        section(body, "View");
+        ui.button(body, handles ? "Hide the handles" : "Show the handles (move, turn, tilt, scale)", () -> { dialog[0].dismiss(); viewChoices().edit().putBoolean("handles", !handles).apply(); applyViewChoices(); }, false);
+        ui.button(body, supports ? "Hide where supports go" : "Show where supports go", () -> { dialog[0].dismiss();
+            viewChoices().edit().putBoolean("supports", !supports).apply(); applyViewChoices();
+            if (!supports) { status.setText("Purple hatching: faces that will need support (facing down, less than " + Math.round(supportAngle) + "° from flat)." + (supportOn ? "" : " Supports are off for this slice: turn them on on the Slice screen.")); status.setTextColor(ui.muted); } }, false);
+        if (bedMesh != null) ui.button(body, meshOn ? "Hide the bed mesh on the plate" : "Show the bed mesh on the plate (blue lower, orange higher)", () -> {
+            dialog[0].dismiss(); viewChoices().edit().putBoolean("bedMesh", !meshOn).apply(); sendBedMesh(true); }, false);
+        ui.button(body, "Reset view", () -> { dialog[0].dismiss(); js("plate.resetCamera()"); }, false);
         if (!on) ui.label(body, "Pick a model first: tap it on the plate, or use Select a model…", 13, ui.muted, false);
         ScrollView scroll = new ScrollView(this); scroll.addView(body);
         dialog[0] = new android.app.AlertDialog.Builder(this).setTitle(selected >= 0 ? name(selected) : "Model").setView(scroll).setNegativeButton("Close", null).show();
+    }
+
+    /** A small heading inside a dialog. */
+    private void section(LinearLayout body, String title) {
+        TextView t = A11y.heading(ui.label(body, title, 13, ui.muted, true)); t.setPadding(0, ui.dp(14), 0, ui.dp(2)); t.setAllCaps(true); t.setLetterSpacing(0.06f);
+    }
+    /** Dialog actions two to a row; each closes the dialog first. */
+    private void grid(LinearLayout body, android.app.AlertDialog[] dialog, boolean enabled, String[] names, Runnable[] actions) {
+        LinearLayout row = null;
+        for (int i = 0; i < names.length; i++) {
+            if (i % 2 == 0) row = ui.row(body);
+            Runnable action = actions[i];
+            Button b = ui.rowButton(row, names[i], () -> { dialog[0].dismiss(); action.run(); }, false); b.setEnabled(enabled); b.setTextSize(14);
+        }
+        if (names.length % 2 == 1) { View spacer = new View(this); LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, 1, 1); l.leftMargin = ui.dp(8); row.addView(spacer, l); }
     }
 
     /** Support blockers (no supports inside) and enforcers (supports inside): add one, or pick one to change. */
@@ -570,7 +614,7 @@ public final class PlateActivity extends Activity {
     static String arrangedText(JSONObject result) {
         double shrunk = result.optDouble("shrunk", 1); int unfit = result.optInt("unfit");
         String text = shrunk < 0.999 ? "Arranged, with every model shrunk to " + Math.round(shrunk * 100) + " % so they fit." : "Arranged.";
-        if (unfit > 0) text += " " + (unfit == 1 ? "One model still does not" : unfit + " models still do not") + " fit: try Arrange options on the Slice screen (turn or shrink), or remove some.";
+        if (unfit > 0) text += " " + (unfit == 1 ? "One model still does not" : unfit + " models still do not") + " fit: scale them down (More… › Scale…), remove some, or let Arrange turn or shrink them (Slice screen › More… › Arrange options).";
         return text;
     }
     /** The filament the selected model (all its copies) prints with: one of the slots, or the file's own (as set on the Slice screen). */
