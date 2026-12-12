@@ -53,3 +53,7 @@ Each printer includes id, name, driver, primary, simulated, capabilities, connec
 ## Validation
 
 Run `python -m pip install numpy pillow "paho-mqtt>=2,<3"` then `python -m unittest -v` from this directory. For a driver, test unknown values, paused and finished jobs, stale cache, credential rejection, recovery, shutdown and two printers active together. The loopback fixtures never require live printer credentials.
+
+### Optional recorded history in 0.4
+
+When `capabilities.archive` is true, GET `/v2/printers/{id}/archive/{day}` returns a rolling 24-hour window of samples in ascending order. Day 0 ends now and 6 ends six days ago. Append `.csv` for CSV with the same columns. Timestamps are Unix milliseconds from the host. The JSON includes driver, simulated, day and archive_error. A true archive_error means the latest attempted write failed. Unavailable fields are null or empty in CSV. All routes use dashboard authentication. No adapter changes are needed.

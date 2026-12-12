@@ -1,4 +1,4 @@
-# Link Workshop Companion 0.3 · Multi-printer preview
+# Link Workshop Companion 0.4 · Multi-printer preview
 
 Run the monitor on a desktop, home server or Raspberry Pi. The service can show several printers on one authenticated browser dashboard. Link Workshop Preview 0.105.13 continues to see the selected primary printer through Settings → Pi companion. Only that printer is associated with the optional FLIR stream. Monitoring is read-only. The phone still handles commands, uploads and the native printer camera.
 
@@ -13,6 +13,19 @@ python3 companion.py --demo --no-camera --history
 Choose a new 16–256 character printable ASCII password when prompted. Open http://127.0.0.1:8765/dashboard on the host and enter username `workshop` and that password. Expand Temperature history after a few samples. Stop with Ctrl+C. This demo needs no dependencies.
 
 For access from your phone, add `--bind` followed by the host's own Tailscale IPv4 address. Open the dashboard on that address or pair in the Android app using the address and port 8765. Keep the service on the private VPN and restrict access to your devices. HTTP Basic provides no encryption. Do not expose the service directly to the internet. The same password grants read access to all configured printers and the camera.
+
+## Review overnight prints
+
+Add `--archive` with a dedicated SQLite filename to enable persistent monitoring. This also enables the original one-hour history. Without the archive flag the existing RAM-only behavior is unchanged.
+
+```sh
+python3 companion.py --demo --no-camera --archive demo.sqlite
+python3 companion.py --config fleet.json --no-camera --archive workshop.sqlite
+```
+
+Run one command at a time. Open **Review last 7 days** on a printer card. Select a rolling 24-hour window, tap or drag across the chart to inspect the nearest reading, or save that window as CSV. Refresh to include newer data. The activity list shows the first observed state and later changes. A gap over 90 seconds breaks the line. A gap alone cannot tell you whether a print stopped. Changes between five-second checks may be missed.
+
+The companion records one sample per minute plus changes in print phase or connectivity. Each database belongs to one running companion. Keep the file in a private writable folder. Demo and real fleets require different files. History follows the printer ID and driver, so assign a new ID when replacing a physical printer. The database stores measurements and state in plaintext, without account tokens, filenames, serial fields or images. Rows older than seven days expire on startup and during writes. While stopped, the file remains on disk. A failed write displays a dashboard warning and the sampler retries. Missing readings cannot be backfilled.
 
 ## Elegoo cloud on stock firmware · experimental
 

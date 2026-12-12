@@ -3,3 +3,6 @@ __pycache__/
 *.json
 !fleet.example.json
 .venv/
+*.sqlite*
+*.db
+*.db-*

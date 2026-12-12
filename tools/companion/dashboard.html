@@ -20,7 +20,7 @@ strong{display:block;font-size:19px;font-variant-numeric:tabular-nums}
 progress{width:100%;height:10px;accent-color:var(--accent)}.state{font-size:24px;font-weight:650;letter-spacing:-.02em}
 section{margin-bottom:16px}img{display:block;width:min(100%,480px);margin:10px auto;border-radius:10px}footer{font-size:14px}
 svg{width:100%;height:auto;display:block}details{margin-top:auto}summary{cursor:pointer;color:var(--accent);padding:9px 0;font-weight:600}
-</style>
+a{color:var(--accent);padding:10px 0}</style>
 <header><div><div class="brand">LINK WORKSHOP</div><h1>Printers</h1></div><button id="refresh">Refresh</button></header>
 <p id="health" role="status">Connecting…</p><main></main><div id="camera"></div>
 <footer>Read-only monitoring · Updates every 5 seconds · Times shown on this device</footer>
@@ -89,6 +89,7 @@ function card(parent,p){
   metric(metrics,'Layer',r.layer==null?null:r.layer+(r.layers?' / '+r.layers:''));
   metric(metrics,'Remaining',r.remaining_s==null?null:Math.ceil(r.remaining_s/60)+' min');
  }else add(n,'p',({rejected:'Check the printer sign-in and restart the monitor.',stale:'Waiting for fresh readings.',disabled:'Camera only.',connecting:'Waiting for the first report.'})[p.connection]||'Connection lost. Retrying…','warn');
+ if(p.capabilities.archive)add(n,'a','Review last 7 days →').href='/archive#'+p.id;
  if(p.capabilities.history){
   const det=add(n,'details');add(det,'summary','Temperature history');add(det,'div','Loading…');
   det.dataset.key=p.id;
@@ -113,6 +114,7 @@ async function load(){
   }
   if(focus)document.querySelector('details[data-key="'+focus+'"] summary')?.focus({preventScroll:true});
   health.className='';health.textContent=f.printers.filter(p=>p.connection==='live').length+' live · Checked '+new Date().toLocaleTimeString();
+  if(f.archive_error){health.className='warn';health.textContent+=' · Archive write failed'}
   const camera=$('#camera'),t=f.thermal;
   if(t.state==='disabled')camera.replaceChildren();
   else{

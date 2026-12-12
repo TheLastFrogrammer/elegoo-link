@@ -38,9 +38,10 @@ class History:
                    thermal_age_ms=thermal.get('age_ms'), progress=r.progress, layer=r.layer,
                    nozzle_c=r.nozzle_c, bed_c=r.bed_c, maximum_c=thermal.get('maximum_c'),
                    center_c=thermal.get('center_c'), phase=r.phase, connection=sample.connection,
-                   chamber_c=r.chamber_c)
+                   chamber_c=r.chamber_c, nozzle_target_c=r.nozzle_target_c, bed_target_c=r.bed_target_c)
         with self.lock:
             self.samples.append(row)
+        return row
 
     def read(self):
         with self.lock:
@@ -55,6 +56,7 @@ class Fleet:
         self.primary = primary
         self.histories = {key: History() for key in entries} if history else {}
         self.started = []
+        self.archive = None
 
     @classmethod
     def load(cls, path, history=False, drivers=None):
@@ -101,8 +103,12 @@ class Fleet:
 
     def run(self, frames, stop):
         while not stop.is_set():
+            batch = []
             for key, history in self.histories.items():
-                history.append(self.sample(key), frames.snapshot() if key == self.primary else None)
+                row = history.append(self.sample(key), frames.snapshot() if key == self.primary else None)
+                batch.append((key,self.entries[key][1],row))
+            if self.archive:
+                self.archive.record(batch)
             stop.wait(5)
 
     def describe(self, key, frames):
@@ -112,5 +118,5 @@ class Fleet:
         # Explicit allowlist, even if a plugin uses a subclass with private extra fields.
         public = {f.name:getattr(s.reading,f.name) for f in fields(Reading)} if s.reading else None
         return dict(id=key, name=name, driver=driver, primary=primary, simulated=frames.demo,
-                    capabilities=dict(history=key in self.histories, thermal=primary and frames.enabled,
+                    capabilities=dict(archive=self.archive is not None, history=key in self.histories, thermal=primary and frames.enabled,
                                       commands=[]), connection=s.connection, age_ms=s.age_ms, reading=public)

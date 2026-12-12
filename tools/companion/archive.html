@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workshop · Archive</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1217;--panel:#14212a;--well:#0e1a21;--ink:#f0f6f8;--mute:#a6bac6;--line:#2b404b;--accent:#6be2cc;--warn:#ffbd83}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#edf3f5;--panel:white;--well:#f3f7f9;--ink:#0e232d;--mute:#506573;--line:#d3e0e6;--accent:#006d60;--warn:#963d0b}}
+*{box-sizing:border-box}body{margin:auto;padding:28px clamp(15px,4vw,52px);max-width:1300px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui}
+header,.line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,5vw,38px);letter-spacing:-.04em}h2{font-size:22px;overflow-wrap:anywhere}h3{font-size:18px}
+small,p,footer{color:var(--mute)}small{font-size:14px}b,.live{color:var(--accent)}.warn{color:var(--warn)}
+.brand{letter-spacing:.16em;font-size:12px;font-weight:750;color:var(--accent)}
+body{max-width:920px}a{color:var(--accent)}h1{overflow-wrap:anywhere}
+section{margin:18px 0;border:1px solid var(--line);border-radius:18px;padding:18px;background:var(--panel)}
+select,button{background:var(--well);border:1px solid var(--line);color:inherit;font:inherit;padding:10px;border-radius:10px}
+nav{margin:18px 0}canvas{width:100%;height:205px;display:block;touch-action:pan-y}
+#events div{display:grid;grid-template-columns:90px 1fr;gap:8px;border-top:1px solid var(--line);padding:9px 0}
+#probe{min-height:3em;font-variant-numeric:tabular-nums}h2{margin-bottom:8px}#more{margin-top:10px}
+</style>
+<header><a href="/dashboard">← Printers</a><span class="brand">LINK WORKSHOP</span></header>
+<h1 id="name">Printer archive</h1>
+<nav class="line"><select aria-label="Time window" id="day"></select><button id="reload">Refresh</button><a id="csv" hidden>Save CSV</a></nav>
+<p id="notice" role="status"></p>
+<div id="report" hidden>
+<section><h2>Temperature · °C</h2>
+<p><b>Nozzle</b> · <span class="warn">Bed</span> · <span style="color:#9583ed">Chamber</span> · Dashed targets</p>
+<canvas aria-label="Temperature history"></canvas>
+<p id="probe"></p>
+</section>
+<section><h2>Activity</h2><p>Newest first. Times reflect when the monitor observed each change.</p>
+<div id="events"></div><button id="more">Show more</button></section>
+</div>
+<script>
+const $=s=>document.querySelector(s), day=$('#day'), canvas=$('canvas'), csv=$('#csv');
+for(let i=0;i<7;i++)day.add(new Option(i?(24*i)+'–'+(24*i+24)+' hours ago':'Last 24 hours',i));
+const stamp=t=>new Date(t).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const series=[['nozzle_c','--accent'],['bed_c','--warn'],['chamber_c','#9583ed'],['nozzle_target_c','--accent'],['bed_target_c','--warn']];
+let rows=[], events=[], cursor=0, request=0, point=0;
+function renderEvents(){
+ const end=Math.min(cursor+25,events.length);
+ for(;cursor<end;cursor++){
+  const [s,text]=events[cursor],row=document.createElement('div'),when=document.createElement('small');
+  when.textContent=stamp(s.at_ms);row.append(when,document.createTextNode(text));$('#events').append(row);
+ }
+ $('#more').hidden=cursor===events.length;
+}
+function describe(s){
+ return (s.connection==='live'?s.phase:s.connection)+(s.layer!=null?' · Layer '+s.layer:'')+(s.progress!=null?' · '+Math.round(s.progress)+'%':'');
+}
+function activity(){
+ events=[];cursor=0;$('#events').replaceChildren();
+ rows.forEach((s,i)=>{
+  const prev=rows[i-1];
+  const gap=prev&&s.at_ms-prev.at_ms>90000;
+  if(!prev||gap||prev.connection!==s.connection||prev.phase!==s.phase)
+   events.push([s,(gap?'After '+Math.round((s.at_ms-prev.at_ms)/60000)+' min without samples · ':'')+describe(s)]);
+ });
+ events.reverse();renderEvents();
+}
+function plot(){
+ if(!rows.length)return;
+ const ctx=canvas.getContext('2d'),w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio;
+ canvas.width=w*d;canvas.height=h*d;ctx.scale(d,d);
+ const style=getComputedStyle(canvas),color=c=>c.startsWith('--')?style.getPropertyValue(c):c;
+ const first=rows[0].at_ms,last=rows.at(-1).at_ms;
+ const x=s=>34+(w-44)*(s.at_ms-first)/Math.max(1,last-first);
+ const vals=series.flatMap(([k])=>rows.map(s=>s[k]).filter(Number.isFinite));
+ const min=Math.min(0,...vals),max=Math.max(1,...vals),y=v=>h-26-(h-44)*(v-min)/(max-min);
+ ctx.font='12px system-ui';ctx.fillStyle=color('--mute');
+ for(let i=0;i<=4;i++){
+  const v=min+(max-min)*i/4;
+  ctx.fillText(Math.round(v),0,y(v)+4);ctx.fillRect(33,y(v),w-43,0.35);
+ }
+ const clock=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+ ctx.fillText(clock(first),34,h-5);ctx.textAlign='right';ctx.fillText(clock(last),w-10,h-5);
+ series.forEach(([k,c],i)=>{
+  ctx.strokeStyle=ctx.fillStyle=color(c);ctx.lineWidth=1.8;ctx.setLineDash(i>2?[4,4]:[]);
+  ctx.beginPath();let prev;
+  for(const s of rows){
+   if(!Number.isFinite(s[k])){prev=null;continue}
+   if(prev&&s.at_ms-prev.at_ms<=90000)ctx.lineTo(x(s),y(s[k]));
+   else{ctx.moveTo(x(s),y(s[k]));ctx.fillRect(x(s)-1,y(s[k])-1,3,3)}
+   prev=s;
+  }
+  ctx.stroke();
+ });
+ const s=rows[point];ctx.fillStyle=color('--ink');ctx.fillRect(x(s),10,1,h-30);
+ $('#probe').textContent=stamp(s.at_ms)+' · '+describe(s)+' · '+series.slice(0,3).map(([k])=>s[k]==null?'—':s[k].toFixed(1)+'°').join(' / ');
+}
+canvas.onpointerdown=canvas.onpointermove=e=>{
+ if(!rows.length)return;
+ const t=rows[0].at_ms+(e.offsetX-34)/(canvas.clientWidth-44)*(rows.at(-1).at_ms-rows[0].at_ms);
+ point=rows.reduce((best,s,i)=>Math.abs(s.at_ms-t)<Math.abs(rows[best].at_ms-t)?i:best,0);plot();
+};
+async function load(){
+ const id=location.hash.slice(1),n=++request,notice=$('#notice');
+ rows=[];$('#report').hidden=csv.hidden=true;notice.textContent='Loading…';
+ try{
+  if(!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(id))throw Error();
+  const url='/v2/printers/'+id+'/archive/'+day.value;
+  const r=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(10000)});
+  if(!r.ok)throw Error();
+  const data=await r.json();if(n!==request)return;
+  $('#name').textContent=(data.simulated?'Demo · ':'')+id+' / '+data.driver;
+  rows=data.samples;point=rows.length-1;
+  notice.textContent=(data.archive_error?'Archive write failed. ':'')+(rows.length?rows.length+' samples · '+stamp(rows[0].at_ms)+' – '+stamp(rows.at(-1).at_ms):'No samples in this window.');
+  if(!rows.length)return;
+  csv.href=url+'.csv';csv.download=(data.simulated?'demo-':'')+id+'-'+day.value+'.csv';
+  $('#report').hidden=csv.hidden=false;activity();plot();
+ }catch{if(n===request)notice.textContent='Archive unavailable. Check the printer ID and connection.'}
+}
+$('#more').onclick=renderEvents;window.onresize=plot;window.onhashchange=day.onchange=$('#reload').onclick=load;load();
+</script></html>

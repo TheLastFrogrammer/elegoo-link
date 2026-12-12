@@ -156,18 +156,34 @@ class Handler(BaseHTTPRequestHandler):
             return
         route = self.path
         fleet = self.server.fleet
+        if route == '/archive' and fleet.archive:
+            return self.send_bytes(Path(__file__).with_name('archive.html').read_bytes(), 'text/html; charset=utf-8')
         if route == '/dashboard':
             self.send_bytes(Path(__file__).with_name('dashboard.html').read_bytes(), 'text/html; charset=utf-8')
             return
         if route == '/v2/printers':
-            payload = dict(version=2, printers=[fleet.describe(k,self.server.frames) for k in fleet.entries],
+            payload = dict(version=2, archive_error=bool(fleet.archive and fleet.archive.failed), printers=[fleet.describe(k,self.server.frames) for k in fleet.entries],
                            thermal=self.server.frames.snapshot())
             self.send_bytes(json.dumps(payload,allow_nan=False).encode(),'application/json')
             return
         if route.startswith('/v2/printers/'):
             parts = route.split('/')
             key = parts[3]
-            if key in fleet.entries and len(parts)==4:
+            if (len(parts)==6 and key in fleet.entries and fleet.archive
+                    and parts[4]=='archive' and parts[5].removesuffix('.csv') in tuple('0123456')):
+                import sqlite3
+                from archive import export
+                day = int(parts[5][0])
+                driver = fleet.entries[key][1]
+                try:
+                    rows = fleet.archive.read(key,driver,day)
+                except sqlite3.Error:
+                    return self.send_error(503,'Archive unavailable')
+                if parts[5].endswith('.csv'):
+                    return self.send_bytes(export(rows),'text/csv; charset=utf-8')
+                payload = dict(version=2,id=key,driver=driver,simulated=self.server.frames.demo,
+                               day=day,samples=rows,archive_error=fleet.archive.failed)
+            elif key in fleet.entries and len(parts)==4:
                 payload = dict(version=2,printer=fleet.describe(key,self.server.frames))
             elif len(parts)==5 and parts[4]=='history' and key in fleet.histories:
                 payload = dict(version=2,id=key,simulated=self.server.frames.demo,
@@ -248,7 +264,10 @@ def main(argv=None):
     p.add_argument('--serial', help='Serial number of the LAN printer')
     p.add_argument('--no-camera', action='store_true', help='Run without a camera or imaging libraries')
     p.add_argument('--history', action='store_true', help='Enable /v1/history, the last 720 five-second samples in RAM')
+    p.add_argument('--archive', metavar='FILE', help='Persist seven days of samples in SQLite. Enables history.')
     args = p.parse_args(argv)
+    if args.archive:
+        args.history = True
     if bool(args.printer) != bool(args.serial):
         p.error('Provide --printer and --serial together')
     frames = Frames(args.demo, enabled=not args.no_camera)
@@ -265,6 +284,13 @@ def main(argv=None):
     password = os.getenv('WORKSHOP_PREVIEW_PASSWORD') or getpass.getpass('Companion preview password: ')
     history = History() if args.history else None
     with server(args.bind, args.port, password, frames, monitor, history, fleet) as httpd:
+        if args.archive:
+            import sqlite3
+            from archive import Archive
+            try:
+                httpd.fleet.archive = Archive(args.archive, frames.demo)
+            except (sqlite3.Error, OSError, ValueError):
+                p.error('Check archive path and permissions. Use separate databases for demo and real data.')
         sampler = None
         thread = threading.Thread(target=capture, args=(frames,stop), daemon=True)
         try:
