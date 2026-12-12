@@ -118,10 +118,10 @@ public class ScreenshotTest {
                 + "{\"tray_id\":3,\"filament_type\":\"\",\"filament_color\":\"\"}]}]}");
             Method render = MainActivity.class.getDeclaredMethod("render"); render.setAccessible(true);
             Method page = MainActivity.class.getDeclaredMethod("selectPage", int.class); page.setAccessible(true);
-            String[] names = {"print", "printer", "files", "history", "settings", "temps", "path"};
+            String[] names = {"print", "printer", "files", "history", "settings", "temps", "path", "finder"};
             for (int i = 0; i < names.length; i++) {
                 page.invoke(activity, i < 5 ? i : 0); render.invoke(activity);
-                if (i >= 5) {
+                if (i == 5 || i == 6) {
                     Field field = MainActivity.class.getDeclaredField("modes"); field.setAccessible(true);
                     android.widget.LinearLayout modes = (android.widget.LinearLayout)field.get(activity);
                     if (i == 5) {
@@ -144,6 +144,12 @@ public class ScreenshotTest {
                     if (i == 6) context.getSharedPreferences("workshop-settings",0).edit().remove("printPreview").commit();
                 }
                 View root = activity.getWindow().getDecorView();
+                if (i == 7) {
+                    context.getSharedPreferences("workshop-settings",0).edit().putString("favoriteTools","bedmesh,projects").commit();
+                    Method finder = MainActivity.class.getDeclaredMethod("featureDialog");
+                    finder.setAccessible(true); finder.invoke(activity);
+                    root = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+                }
                 root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
                 root.layout(0, 0, width, height);
                 Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);

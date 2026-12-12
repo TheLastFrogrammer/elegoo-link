@@ -88,6 +88,67 @@ public class FailureHistoryScreensTest {
         call(activity, "selectPage", new Class<?>[] {int.class}, index);
     }
 
+    @Test public void printShortcutReturnsToControlsAndBottomTabsResumeSection() throws Exception {
+        Rig r = rig("dark", 2);
+        MainActivity a = r.activity;
+        tab(a,2);
+        Field section = MainActivity.class.getDeclaredField("printerFilesSection");
+        section.setAccessible(true);
+        call(a,"openSection",new Class<?>[]{section.getType()},section.get(a));
+        render(a);
+        View strip = item(a,"runningStrip");
+        assertEquals(View.VISIBLE,strip.getVisibility());
+        assertTrue(hasText(strip,"41%"));
+        assertTrue(hasText(strip,"left"));
+        strip.performClick(); render(a);
+        assertEquals(View.GONE,strip.getVisibility());
+        Field opened = MainActivity.class.getDeclaredField("opened");
+        opened.setAccessible(true);
+        call(a,"visitTab",new Class<?>[]{int.class},2);
+        assertSame(section.get(a),((Object[])opened.get(a))[2]);
+        call(a,"visitTab",new Class<?>[]{int.class},2);
+        assertNull(((Object[])opened.get(a))[2]);
+        r.service.cloudCheckedAt -= 120000;
+        r.service.cloudReportedAt -= 120000;
+        render(a);
+        assertFalse(hasText(strip,"left"));
+        r.service.cloudStatus = status(1); render(a);
+        assertEquals(View.GONE,strip.getVisibility());
+        a.finish();
+    }
+
+    @Test public void favoriteButtonOnlySavesTheToolAndSurvivesReopening() throws Exception {
+        Rig r = rig("light",1);
+        MainActivity a = r.activity;
+        tab(a,2);
+        call(a,"featureDialog",new Class<?>[0]);
+        android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        List<View> views = new ArrayList<>();
+        collect(dialog.getWindow().getDecorView(),views);
+        android.widget.ListView results = null;
+        android.widget.EditText query = null;
+        for (View v : views) {
+            if (v instanceof android.widget.ListView) results = (android.widget.ListView)v;
+            if (v instanceof android.widget.EditText) query = (android.widget.EditText)v;
+        }
+        assertNotNull(results); assertNotNull(query);
+        query.setText("emergency stop");
+        assertEquals(1,results.getCount());
+        ViewGroup row = (ViewGroup)results.getAdapter().getView(0,null,results);
+        row.getChildAt(1).performClick();
+        assertTrue(dialog.isShowing());
+        assertEquals("emergency",a.getSharedPreferences("workshop-settings",0).getString("favoriteTools",""));
+        dialog.dismiss();
+        call(a,"featureDialog",new Class<?>[]{boolean.class},true);
+        dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        views.clear(); collect(dialog.getWindow().getDecorView(),views);
+        for (View v : views) if (v instanceof android.widget.ListView) results = (android.widget.ListView)v;
+        assertEquals(1,results.getCount());
+        assertEquals("emergency",((FeatureIndex.Feature)results.getAdapter().getItem(0)).id);
+        dialog.dismiss();
+        a.finish();
+    }
+
     @Test public void loadedFileAndHistoryFiltersPreserveTheRightActions() throws Exception {
         Rig r = rig("light", 1);
         r.service.filePage.getJSONArray("file_list").put(new JSONObject().put("filename","M6_WASHERS-1.gcode"));

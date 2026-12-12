@@ -223,11 +223,13 @@ public final class MainActivity extends Activity {
         summary = new TextView(this); summary.setTextSize(12); summary.setTypeface(Typeface.DEFAULT, Typeface.BOLD); summary.setPadding(dp(10), dp(4), dp(10), dp(4)); summary.setMaxLines(1);
         LinearLayout.LayoutParams chipLayout = new LinearLayout.LayoutParams(-2, -2); chipLayout.leftMargin = dp(8); header.addView(summary, chipLayout);
         // "Find a feature": on every tab, jumps to any feature by name or everyday words.
-        android.widget.ImageButton find = new android.widget.ImageButton(this); find.setImageResource(android.R.drawable.ic_menu_search); find.setImageTintList(ColorStateList.valueOf(INK));
+        android.widget.ImageButton find = new android.widget.ImageButton(this); find.setImageResource(R.drawable.ic_search); find.setImageTintList(ColorStateList.valueOf(INK));
         find.setBackground(new RippleDrawable(ColorStateList.valueOf(dark ? 0x4463d5c7 : 0x33006b65), null, new android.graphics.drawable.ColorDrawable(Color.WHITE)));
         find.setContentDescription("Find a feature"); find.setOnClickListener(v -> featureDialog());
+        find.setOnLongClickListener(v -> { featureDialog(true); return true; });
         header.addView(find, new LinearLayout.LayoutParams(dp(48), dp(48)));
         title.setOnClickListener(v -> switchPrinter()); A11y.clickLabel(title, "Switch printer");
+        buildRunningStrip(bar);
         identity = label(bar, "Centauri Carbon 2", 12, MUTED, false); identity.setSingleLine(true); identity.setEllipsize(android.text.TextUtils.TruncateAt.END);
         reach = label(bar, "", 12, MUTED, false); reach.setVisibility(View.GONE); reach.setSingleLine(true); reach.setEllipsize(android.text.TextUtils.TruncateAt.END);
         for (TextView line : new TextView[] {identity, reach}) {
@@ -267,9 +269,10 @@ public final class MainActivity extends Activity {
         int[] icons = {R.drawable.ic_nav_monitor, R.drawable.ic_nav_printer, R.drawable.ic_nav_files, R.drawable.ic_nav_history, R.drawable.ic_nav_settings};
         for (int i = 0; i < TAB_COUNT; i++) {
             final int target = i; LinearLayout item = new LinearLayout(this); item.setOrientation(LinearLayout.VERTICAL); item.setGravity(Gravity.CENTER); item.setPadding(0, dp(8), 0, dp(8));
-            ImageView icon = new ImageView(this); icon.setImageResource(icons[i]); item.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            ImageView icon = new ImageView(this); icon.setImageResource(icons[i]); icon.setPadding(0,dp(2),0,dp(2));
+            item.addView(icon, new LinearLayout.LayoutParams(dp(50), dp(28)));
             TextView name = new TextView(this); name.setText(titles[i]); name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 12 * getResources().getDisplayMetrics().density * Math.min(1.3f, getResources().getConfiguration().fontScale)); name.setGravity(Gravity.CENTER); name.setMaxLines(2); item.addView(name);
-            item.setContentDescription(titles[i]); item.setOnClickListener(v -> selectPage(target));
+            item.setContentDescription(titles[i]); item.setOnClickListener(v -> visitTab(target));
             item.setBackground(new RippleDrawable(ColorStateList.valueOf(dark ? 0x3363d5c7 : 0x22006b65), null, new android.graphics.drawable.ColorDrawable(Color.WHITE)));
             tabs[i] = item; navigation.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
         }
@@ -651,6 +654,7 @@ public final class MainActivity extends Activity {
         locations.removeView(projectsRow); locations.removeView(projectsHairline); locations.addView(projectsRow, 0); locations.addView(projectsHairline, 1);
         projectsLine = (TextView) ((LinearLayout) ((LinearLayout) projectsRow).getChildAt(0)).getChildAt(1);
         A11y.heading(((LinearLayout) ((LinearLayout) projectsRow).getChildAt(0)).getChildAt(0));
+        addSectionIcon((LinearLayout)projectsRow, "Projects");
         quickSlices = card("Recent slices");
         quickSliceItems = new LinearLayout(this); quickSliceItems.setOrientation(LinearLayout.VERTICAL); quickSlices.addView(quickSliceItems);
         currentSection = phoneSection.body;
@@ -1241,32 +1245,153 @@ public final class MainActivity extends Activity {
         for (String id : settings.getString("recentFeatures", "").split(",")) if (!id.isEmpty()) ids.add(id);
         return ids;
     }
-    private void featureDialog() {
-        LinearLayout body = new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(20), dp(8), dp(20), 0);
-        EditText query = new EditText(this); query.setHint("What are you looking for? e.g. level, timelapse"); query.setSingleLine(true);
-        query.setInputType(InputType.TYPE_CLASS_TEXT); query.setTextColor(INK); query.setHintTextColor(MUTED);
-        body.addView(query, new LinearLayout.LayoutParams(-1, dp(56)));
-        TextView hint = label(body, "", 12, MUTED, false);
-        ListView list = new ListView(this); body.addView(list, new LinearLayout.LayoutParams(-1, dp(360)));
-        List<FeatureIndex.Feature> shown = new ArrayList<>();
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, new ArrayList<>());
-        list.setAdapter(adapter);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Find a feature").setView(body).setNegativeButton("Close", null).create();
-        Runnable refresh = () -> {
-            shown.clear(); shown.addAll(FeatureIndex.search(query.getText().toString(), recentFeatures()));
-            adapter.clear(); for (FeatureIndex.Feature f : shown) adapter.add(f.title + "  ·  " + f.where());
-            boolean typed = query.length() > 0;
-            hint.setText(shown.isEmpty() ? "Nothing matches. Try another word, such as camera, filament or history."
-                : typed ? "" : recentFeatures().isEmpty() ? "Everything the app can do, by where it lives." : "Recently used first.");
-        };
+    private void featureDialog() { featureDialog(false); }
+
+    private void featureDialog(boolean starredOnly) {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16),dp(12),dp(16),0);
+        LinearLayout search = row(body);
+        search.setGravity(Gravity.CENTER_VERTICAL);
+        EditText query = new EditText(this);
+        query.setHint("Find a feature");
+        query.setContentDescription("Search tools and settings");
+        query.setSingleLine(true);
+        query.setInputType(InputType.TYPE_CLASS_TEXT);
+        query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        query.setTextColor(INK); query.setHintTextColor(MUTED);
+        query.setMinHeight(dp(52));
+        search.addView(query, new LinearLayout.LayoutParams(0,-2,1));
+        ImageButton clear = new ImageButton(this);
+        clear.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
+        clear.setImageTintList(ColorStateList.valueOf(MUTED));
+        clear.setBackgroundColor(Color.TRANSPARENT);
+        clear.setContentDescription("Clear search");
+        clear.setOnClickListener(v -> query.setText(""));
+        search.addView(clear,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        LinearLayout scopes = row(body);
+        TextView hint = label(body,"",13,MUTED,false);
+        ListView list = new ListView(this);
+        list.setDivider(new android.graphics.drawable.ColorDrawable(TRACK)); list.setDividerHeight(dp(1));
+        body.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(body).setNegativeButton("Close",null).create();
+        List<String> pins = new ArrayList<>();
+        for (String id : settings.getString("favoriteTools","").split(","))
+            if (FeatureIndex.byId(id) != null && !pins.contains(id)) pins.add(id);
+        class Results extends BaseAdapter {
+            final List<FeatureIndex.Feature> shown = new ArrayList<>();
+            int scope = starredOnly && !pins.isEmpty() ? 2 : 0;
+            void refresh(boolean rewind) {
+                String input = query.getText().toString().trim();
+                List<String> recent = recentFeatures();
+                List<String> priority = new ArrayList<>(pins);
+                priority.addAll(recent);
+                shown.clear();
+                for (FeatureIndex.Feature f : FeatureIndex.search(input,input.isEmpty() ? priority : recent)) {
+                    if (scope == 1 && f.tab != page || scope == 2 && !pins.contains(f.id)) continue;
+                    shown.add(f);
+                }
+                clear.setVisibility(query.length() == 0 ? View.INVISIBLE : View.VISIBLE);
+                String help = shown.isEmpty() ? (scope == 2 && pins.isEmpty()
+                        ? "Star a tool in All to keep it here." : "No matches. Try another word or choose All.")
+                        : input.isEmpty() ? (scope == 2 ? "Hold the search icon on any tab to open favorites."
+                        : pins.isEmpty() ? "Tap a star to keep a tool at the top." : "Favorites first, then recently used tools.")
+                        : shown.size() + (shown.size() == 1 ? " result" : " results");
+                hint.setText(help);
+                notifyDataSetChanged();
+                if (rewind) list.setSelection(0);
+            }
+            void select(int index) {
+                scope = index;
+                for (int i = 0; i < scopes.getChildCount(); i++) {
+                    Button b = (Button)scopes.getChildAt(i);
+                    A11y.tab(b,i == scope);
+                    b.setTextColor(i == scope ? (dark ? 0xff00201c : Color.WHITE) : TEAL);
+                    GradientDrawable shape = new GradientDrawable();
+                    shape.setColor(i == scope ? TEAL : BUTTON); shape.setCornerRadius(dp(16));
+                    b.setBackground(shape);
+                }
+                refresh(true);
+            }
+            public int getCount() { return shown.size(); }
+            public FeatureIndex.Feature getItem(int index) { return shown.get(index); }
+            public long getItemId(int index) { return FeatureIndex.ALL.indexOf(getItem(index)); }
+            public boolean hasStableIds() { return true; }
+            public View getView(int position, View recycled, ViewGroup parent) {
+                FeatureIndex.Feature f = getItem(position);
+                LinearLayout line = (LinearLayout)recycled;
+                if (line == null) {
+                    line = new LinearLayout(MainActivity.this);
+                    line.setGravity(Gravity.CENTER_VERTICAL);
+                    line.setMinimumHeight(dp(62));
+                    LinearLayout names = new LinearLayout(MainActivity.this);
+                    names.setOrientation(LinearLayout.VERTICAL);
+                    names.setMinimumHeight(dp(48));
+                    names.setPadding(dp(4),dp(8),dp(6),dp(8));
+                    line.addView(names,new LinearLayout.LayoutParams(0,-2,1));
+                    TextView name = new TextView(MainActivity.this);
+                    name.setTextSize(16); name.setTextColor(INK);
+                    names.addView(name);
+                    TextView where = new TextView(MainActivity.this);
+                    where.setTextSize(13); where.setTextColor(MUTED);
+                    names.addView(where);
+                    ImageButton star = new ImageButton(MainActivity.this);
+                    star.setBackgroundColor(Color.TRANSPARENT);
+                    line.addView(star,new LinearLayout.LayoutParams(dp(48),dp(48)));
+                }
+                LinearLayout names = (LinearLayout)line.getChildAt(0);
+                ((TextView)names.getChildAt(0)).setText(f.title);
+                ((TextView)names.getChildAt(1)).setText(f.where());
+                names.setOnClickListener(v -> { dialog.dismiss(); goToFeature(f); });
+                names.setContentDescription(f.title + ", " + f.where()); A11y.button(names);
+                ImageButton star = (ImageButton)line.getChildAt(1);
+                boolean pinned = pins.contains(f.id);
+                star.setImageResource(pinned ? android.R.drawable.btn_star_big_on : android.R.drawable.btn_star_big_off);
+                star.setImageTintList(ColorStateList.valueOf(pinned ? TEAL : MUTED));
+                star.setContentDescription((pinned ? "Remove favorite " : "Favorite ") + f.title);
+                star.setOnClickListener(v -> {
+                    if (!pins.remove(f.id)) pins.add(f.id);
+                    settings.edit().putString("favoriteTools",String.join(",",pins)).apply();
+                    refresh(false);
+                });
+                return line;
+            }
+        }
+        Results results = new Results();
+        list.setAdapter(results);
+        String[] labels = {"All",FeatureIndex.TABS[page],"Favorites"};
+        for (int i = 0; i < labels.length; i++) {
+            int index = i;
+            Button b = rowButton(scopes,labels[i],() -> results.select(index),false);
+            b.setTextSize(13); b.setPadding(dp(3),dp(4),dp(3),dp(4));
+        }
+        if (getResources().getConfiguration().fontScale <= 1.45f) {
+            scopes.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = 0; i < 3; i++) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,-2,i == 0 ? .6f : i == 1 ? 1 : 1.25f);
+                lp.leftMargin = i == 0 ? 0 : dp(5);
+                scopes.getChildAt(i).setLayoutParams(lp);
+            }
+        }
         query.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            public void onTextChanged(CharSequence s, int a, int b, int c) { refresh.run(); }
-            public void afterTextChanged(android.text.Editable s) { }
+            public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
+            public void onTextChanged(CharSequence s,int start,int before,int count) { results.refresh(true); }
+            public void afterTextChanged(android.text.Editable s) {}
         });
-        list.setOnItemClickListener((parent, view, position, id) -> { dialog.dismiss(); goToFeature(shown.get(position)); });
-        refresh.run();
+        query.setOnEditorActionListener((v,action,event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            android.view.inputmethod.InputMethodManager ime = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (ime != null) ime.hideSoftInputFromWindow(query.getWindowToken(),0);
+            list.requestFocus();
+            return true;
+        });
+        results.select(results.scope);
         dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            window.setLayout(-1,-1);
+        }
     }
     /**
      * Goes to a feature: its tab, any collapsed section or Settings mode it lives in, then brings its button into view and
@@ -1283,15 +1408,17 @@ public final class MainActivity extends Activity {
             default: break;
         }
         selectPage(f.tab);
+        int ticket = navigationTicket;
         prepareFeature(f);
         render();
         main.post(() -> {
+            if (ticket != navigationTicket || page != f.tab || isDestroyed()) return;
             View target = reveal(f.tab, f.target);
             if (target == null || !target.isShown()) {
                 // Hidden in this state (printer controls while it prints, or not connected): show the card that explains when.
                 View card = f.fallback.isEmpty() ? null : reveal(f.tab, f.fallback);
                 if (card != null && card.isShown()) {
-                    main.post(() -> { scrollTo(card); highlight(card); });
+                    main.post(() -> { if (page == f.tab && card.isShown()) { scrollTo(card); highlight(card); } });
                     message(f.title + " appears here when the printer is connected and idle.");
                 } else message("toolpath".equals(f.id) ? "Live toolpath appears on the Print tab while a print is running."
                     : f.title + " needs a connected printer" + (f.tab == PRINTER ? " that is idle" : "") + ". Connect in Settings first.");
@@ -1299,6 +1426,7 @@ public final class MainActivity extends Activity {
             }
             // Opening a section changes the layout: scroll once it is laid out.
             main.post(() -> {
+                if (page != f.tab || !target.isShown() || isDestroyed()) return;
                 scrollTo(target); highlight(target);
                 if (f.press && target.isEnabled() && target instanceof Button) target.performClick();
                 else if (!f.press && target instanceof Button && !target.isEnabled()) message(f.title + " is here, but not available right now (it needs a connected, idle printer).");
@@ -1392,10 +1520,19 @@ public final class MainActivity extends Activity {
         LinearLayout row = (LinearLayout) list.getChildAt(list.getChildCount() - 1);
         section.detail = (TextView) ((LinearLayout) row.getChildAt(0)).getChildAt(1);
         A11y.heading(((LinearLayout) row.getChildAt(0)).getChildAt(0));
+        addSectionIcon(row,title);
         return section;
+    }
+    private void addSectionIcon(LinearLayout row, String title) {
+        String data = SectionIcon.path(title);
+        if (data == null || compactDashboard()) return;
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34),dp(34));
+        lp.rightMargin = dp(12);
+        row.addView(new SectionIcon(this,data,TEAL,BUTTON),0,lp);
     }
     private void openSection(Section section) {
         if (section == null) return;
+        navigationTicket++;
         int tab = section.tab;
         if (page == tab && opened[tab] == null) frontScroll[tab] = mainScroll.getScrollY();
         opened[tab] = section;
@@ -1408,6 +1545,7 @@ public final class MainActivity extends Activity {
     }
     private void closeSection(int tab) {
         Section was = opened[tab]; if (was == null) return;
+        navigationTicket++;
         opened[tab] = null; was.body.setVisibility(View.GONE); backBars[tab].setVisibility(View.GONE); fronts[tab].setVisibility(View.VISIBLE);
         if (tab == page) restoreFront(tab);
         watchBack(); render();
@@ -1432,11 +1570,104 @@ public final class MainActivity extends Activity {
             if (page == tab && opened[tab] == null) mainScroll.scrollTo(0, frontScroll[tab]);
         });
     }
+    // Only direct tab taps resume a section. Search, shortcuts and file handoffs have explicit destinations.
+    private final Section[] parked = new Section[TAB_COUNT];
+    private final int[] sectionY = new int[TAB_COUNT];
+    private LinearLayout runningStrip;
+    private TextView runningTitle, runningTime;
+    private SegmentBar runningProgress;
+    private int navigationTicket;
+
+    private void visitTab(int tab) {
+        if (tab == page) {
+            selectPage(tab);
+            return;
+        }
+        Section resume = parked[tab];
+        selectPage(tab);
+        if (resume != null) {
+            int y = sectionY[tab];
+            openSection(resume);
+            int ticket = navigationTicket;
+            mainScroll.post(() -> {
+                if (ticket == navigationTicket && page == tab && opened[tab] == resume) mainScroll.scrollTo(0, y);
+            });
+        }
+    }
+
+    private void buildRunningStrip(LinearLayout bar) {
+        runningStrip = new LinearLayout(this);
+        runningStrip.setOrientation(LinearLayout.VERTICAL);
+        runningStrip.setGravity(Gravity.CENTER_VERTICAL);
+        runningStrip.setMinimumHeight(dp(48));
+        runningStrip.setPadding(dp(12),dp(6),dp(12),dp(7));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(TILE); shape.setCornerRadius(dp(13));
+        runningStrip.setBackground(new RippleDrawable(ColorStateList.valueOf(0x3363d5c7),shape,null));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1,-2);
+        lp.rightMargin = dp(10);
+        bar.addView(runningStrip,lp);
+        LinearLayout line = row(runningStrip);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        runningTitle = new TextView(this);
+        runningTitle.setTextSize(14); runningTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        runningTitle.setMaxLines(2); runningTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        line.addView(runningTitle,new LinearLayout.LayoutParams(0,-2,1));
+        runningTime = new TextView(this);
+        runningTime.setTextSize(13); runningTime.setTextColor(INK);
+        runningTime.setPadding(dp(6),0,0,0);
+        line.addView(runningTime);
+        runningProgress = new SegmentBar(this,TEAL,TRACK);
+        LinearLayout.LayoutParams progress = new LinearLayout.LayoutParams(-1,dp(4));
+        progress.topMargin = dp(5);
+        runningStrip.addView(runningProgress,progress);
+        runningStrip.setVisibility(View.GONE);
+        runningStrip.setOnClickListener(v -> {
+            selectPage(PRINT);
+            frontScroll[PRINT] = 0;
+            mainScroll.scrollTo(0,0);
+        });
+        A11y.button(runningStrip);
+        A11y.clickLabel(runningStrip,"Return to print controls");
+    }
+
+    private void updateRunningStrip(boolean printing, boolean live, String stateText, String file,
+                                    int percent, long remaining) {
+        boolean show = printing && (page != PRINT || opened[PRINT] != null)
+                && (page != PRINTER || opened[PRINTER] != null);
+        runningStrip.setVisibility(show ? View.VISIBLE : View.GONE);
+        identity.setVisibility(show ? View.GONE : View.VISIBLE);
+        if (!show) return;
+        String status = live ? stateText + " · " + percent + "%" : "Last known · " + percent + "%";
+        String time = live && remaining >= 0 ? StatusPresentation.span(remaining) + " left" : "";
+        if (!live) time = "Out of date";
+        if (getResources().getConfiguration().fontScale > 1.6f && live) time = "";
+        String next = time.isEmpty() ? "›" : time + "  ›";
+        if (!status.contentEquals(runningTitle.getText())) runningTitle.setText(status);
+        if (!next.contentEquals(runningTime.getText())) runningTime.setText(next);
+        runningTitle.setTextColor(live ? TEAL : AMBER);
+        runningTime.setTextColor(live ? INK : AMBER);
+        runningProgress.setVisibility(live ? View.VISIBLE : View.GONE);
+        runningProgress.setProgress(percent);
+        runningStrip.setContentDescription(status + ", " + time + ", " + file + ". Return to print controls");
+    }
+
     private void selectPage(int selected) {
+        navigationTicket++;
+        View focused = getCurrentFocus();
+        if (focused instanceof EditText) {
+            focused.clearFocus();
+            android.view.inputmethod.InputMethodManager ime = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (ime != null) ime.hideSoftInputFromWindow(focused.getWindowToken(),0);
+        }
         int before = page; page = Math.max(0, Math.min(TAB_COUNT - 1, selected));
         if (before != page && opened[before] == null) frontScroll[before] = mainScroll.getScrollY();
         if (before == page && opened[page] == null) frontScroll[page] = 0;
-        // Leaving a tab returns it to its front page; tapping the tab you are on does the same.
+        if (before != page && opened[before] != null) {
+            parked[before] = opened[before];
+            sectionY[before] = mainScroll.getScrollY();
+        }
+        parked[page] = null;
         if (before != page && pages[before] != null) closeSection(before); else if (before == page) closeSection(page);
         // The Print tab's camera (on top, and in its Camera section) stops whenever the tab changes, and on any other tab.
         if (page != before || page != PRINT) stopCamera();
@@ -1448,11 +1679,16 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < TAB_COUNT; i++) {
             pages[i].setVisibility(i == page ? View.VISIBLE : View.GONE);
             int color = i == page ? TEAL : MUTED;
-            ((ImageView) tabs[i].getChildAt(0)).setImageTintList(ColorStateList.valueOf(color));
+            ImageView glyph = (ImageView) tabs[i].getChildAt(0);
+            glyph.setImageTintList(ColorStateList.valueOf(color));
+            GradientDrawable pill = new GradientDrawable();
+            pill.setColor(BUTTON); pill.setCornerRadius(dp(16));
+            glyph.setBackground(i == page ? pill : null);
             TextView name = (TextView) tabs[i].getChildAt(1); name.setTextColor(color); name.setTypeface(Typeface.DEFAULT, i == page ? Typeface.BOLD : Typeface.NORMAL);
             A11y.tab(tabs[i], i == page);
         }
         watchBack();
+        render();
         showFeedback(printer == null ? pendingFeedback : printer.feedback);
         settings.edit().putInt("tab", page).apply();
         // A tab shown blank on a phone (even its fixed cards) means its views were never laid out: force a fresh layout now and
@@ -1542,6 +1778,7 @@ public final class MainActivity extends Activity {
         LinearLayout text = new LinearLayout(this); text.setOrientation(LinearLayout.VERTICAL); row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
         TextView first = new TextView(this); first.setText(name); first.setTextSize(15); first.setTextColor(INK); // One line cut in the middle (the extension stays); with large text, two lines so short names still show whole.
         if (getResources().getConfiguration().fontScale >= 1.3f) { first.setMaxLines(2); first.setEllipsize(android.text.TextUtils.TruncateAt.END); }
+        else if (SectionIcon.path(name) != null) { first.setMaxLines(2); first.setEllipsize(android.text.TextUtils.TruncateAt.END); }
         else { first.setSingleLine(true); first.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE); }
         text.addView(first);
         TextView second = new TextView(this); second.setText(detail); second.setTextSize(12); second.setTextColor(MUTED); text.addView(second);
@@ -3371,6 +3608,8 @@ public final class MainActivity extends Activity {
         // Job: the file's preview, a large percentage, layer and time left, and a bar; while idle the title stands alone.
         boolean inJobNow = machine != null && machine.optInt("status", -1) == 2;
         String printFile = print == null ? "" : print.optString("filename", "");
+        updateRunningStrip(inJobNow && machine.optInt("sub_status") != 2077 && machine.optInt("sub_status") != 2504,live,stateText,printFile,percent,
+                inJobNow && print != null && !resumable ? FinishTimes.left(machine,print) : -1);
         percentText.setText(inJobNow ? percent + "%" : ""); percentText.setContentDescription(percent + " percent complete");
         ((View) percentText.getParent()).setVisibility(inJobNow ? View.VISIBLE : View.GONE);
         jobBar.setProgress(percent); jobBar.setVisibility(inJobNow ? View.VISIBLE : View.GONE);
