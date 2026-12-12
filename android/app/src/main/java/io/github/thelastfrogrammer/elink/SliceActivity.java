@@ -330,6 +330,7 @@ public final class SliceActivity extends Activity {
         ArrayList<String> files = new ArrayList<>(); for (File file : slicedFiles) files.add(file.getAbsolutePath());
         state.putStringArrayList("slicedFiles", files); state.putStringArrayList("slicedNames", new ArrayList<>(slicedNames));
         if (sliced != null && resultCard.getVisibility() == View.VISIBLE) {
+            state.putStringArrayList("plateFacts",new ArrayList<>(plateFacts));
             state.putString("sliced", sliced.getAbsolutePath()); state.putString("resultText", resultText.getText().toString());
         }
         state.putString("slicedName", slicedName);
@@ -379,6 +380,7 @@ public final class SliceActivity extends Activity {
         slicedName = saved.getString("slicedName");
         String path = saved.getString("sliced");
         if (path != null && new File(path).isFile()) {
+            if (saved.getStringArrayList("plateFacts") != null) plateFacts.addAll(saved.getStringArrayList("plateFacts"));
             sliced = new File(path); resultText.setText(saved.getString("resultText", "")); resultCard.setVisibility(View.VISIBLE);
             ArrayList<String> files = saved.getStringArrayList("slicedFiles"), names = saved.getStringArrayList("slicedNames");
             if (files != null && names != null && files.size() == names.size()) for (int i = 0; i < files.size(); i++) { slicedFiles.add(new File(files.get(i))); slicedNames.add(names.get(i)); }
@@ -463,6 +465,7 @@ public final class SliceActivity extends Activity {
         if (isFinishing() && !isChangingConfigurations()) cancelRequested.set(true);
         if (bound) unbindService(connection);
         modelGeneration++; pictures.shutdownNow();
+        plateRequest++; plateChecks.shutdownNow();
         super.onDestroy();
     }
 
@@ -580,15 +583,19 @@ public final class SliceActivity extends Activity {
         resultCard = card("4 · Result"); resultCard.setVisibility(View.GONE);
         preview = new ImageView(this); preview.setContentDescription("Preview image embedded in the G-code"); preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         preview.setVisibility(View.GONE); // added below the actions, so Upload and print stays near the summary
-        resultText = label(resultCard, "", 14, ink, false); resultText.setTextIsSelectable(true);
+
         resultPlateBox = new LinearLayout(this); resultPlateBox.setOrientation(LinearLayout.VERTICAL); resultPlateBox.setVisibility(View.GONE); resultCard.addView(resultPlateBox);
         label(resultPlateBox, "Project plate to preview, save or send", 12, muted, false);
         resultPlate = spinner(resultPlateBox);
         resultPlate.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p, View v, int position, long id) { if (position < slicedFiles.size() && !slicedFiles.get(position).equals(sliced)) showResultPlate(position); }
+            @Override public void onItemSelected(AdapterView<?> p, View v, int position, long id) { if (position >= 0 && position < slicedFiles.size() && !slicedFiles.get(position).equals(sliced)) showResultPlate(position); }
             @Override public void onNothingSelected(AdapterView<?> p) { }
         });
-        // Print first (or why it can't, with the way to fix it), then looking at the result, then keeping it.
+        plateSummary = label(resultCard,"",18,teal,true);
+        plateNotes = label(resultCard,"",13,ink,false);
+        plateNotes.setVisibility(View.GONE);
+        resultText = label(resultCard,"",14,ink,false); resultText.setTextIsSelectable(true);
+        // Keep warnings above the upload action even for multiple plates.
         uploadPrint = button(resultCard, "Upload and print…", this::uploadAndPrint, true);
         printerHint = label(resultCard, "", 12, muted, false);
         printerFix = button(resultCard, "Open Settings (the file waits in Files)", this::openSettingsTab, false);
@@ -942,7 +949,7 @@ public final class SliceActivity extends Activity {
             names.add(fileName); outputs.add(new File(outputDir, fileName));
         }
         List<File> input = calibration != null ? new ArrayList<>() : new ArrayList<>(models);
-        busy = true; cancelRequested.set(false); resultCard.setVisibility(View.GONE); progress.setProgress(0); progress.setVisibility(View.VISIBLE);
+        busy = true; cancelRequested.set(false); clearResult(); progress.setProgress(0); progress.setVisibility(View.VISIBLE);
         status.setTextColor(ink); status.setText("Slicing…"); updateButtons();
         slicing = true; slicingPercent = 0; slicingText = "Slicing…";
         StringBuilder inputs = new StringBuilder();
@@ -1009,7 +1016,8 @@ public final class SliceActivity extends Activity {
     private void finished(List<NativeSlicer.Result> results, List<File> files, List<Integer> plates, List<String> names, long elapsedMs, String printer, String process,
                           List<String> filaments, List<String> colours, TrayPlan plan, List<double[]> grams) {
         busy = false; progress.setVisibility(View.GONE);
-        slicedFiles.clear(); slicedNames.clear();
+        slicedFiles.clear(); slicedNames.clear(); plateFacts.clear();
+        for (NativeSlicer.Result r : results) plateFacts.add(describePlate(r,pricePerKg()));
         for (int i = 0; i < results.size(); i++) { slicedFiles.add(files.get(i)); slicedNames.add(names.get(i)); }
         sliced = slicedFiles.get(0); slicedName = slicedNames.get(0);
         // The print setup dialog offers this plan for a printer file of the same name.
@@ -1065,16 +1073,47 @@ public final class SliceActivity extends Activity {
         showResultPlate(chosen);
     }
 
+    private final List<String> plateFacts = new ArrayList<>();
+    private TextView plateSummary, plateNotes;
+    private volatile int plateRequest;
+    private final ExecutorService plateChecks = Executors.newSingleThreadExecutor();
+
+    static String describePlate(NativeSlicer.Result r, double price) {
+        List<String> values = new ArrayList<>();
+        if (Double.isFinite(r.printSeconds) && r.printSeconds > 0) values.add(duration(r.printSeconds));
+        if (Double.isFinite(r.filamentGrams) && r.filamentGrams >= 0) {
+            values.add(String.format(Locale.getDefault(),"%.1f g",r.filamentGrams));
+            String cost = PrintStats.cost(r.filamentGrams,price);
+            if (!cost.isEmpty()) values.add(cost);
+        }
+        return String.join(" · ",values);
+    }
+    /** A previous plate's report or thumbnail may arrive after another plate is selected or re-sliced under the same name. */
+    private void clearResult() {
+        plateRequest++;
+        resultCard.setVisibility(View.GONE);
+        preview.setImageDrawable(null);
+        plateNotes.setText("");
+        plateFacts.clear();
+        slicedFiles.clear(); slicedNames.clear(); sliced = null;
+    }
     private void showResultPlate(int index) {
+        int request = ++plateRequest;
+        plateNotes.setVisibility(View.GONE);
+        plateNotes.setText("");
+        String info = index < plateFacts.size() ? plateFacts.get(index) : "";
+        plateSummary.setText(info.isEmpty() ? "" : (slicedFiles.size()>1 ? "Plate " + (index+1) + " · " : "") + info);
+        plateSummary.setVisibility(info.isEmpty() ? View.GONE : View.VISIBLE);
         sliced = slicedFiles.get(index); slicedName = slicedNames.get(index);
         useInFiles.setText(slicedFiles.size() > 1 ? "Send plate " + (index + 1) + " to Files" : "Send to Files");
         useInFiles.setContentDescription(slicedFiles.size() > 1 ? "Send project plate " + (index + 1) + " to the Files tab" : "Send to the Files tab");
-        preview.setVisibility(View.GONE); showPreview(sliced); firstLayerNote(sliced);
+        preview.setVisibility(View.GONE); showPreview(sliced,request); firstLayerNote(sliced,request);
     }
     /** Adds to the result which layers run near the filament's flow limit, and how the bed (its last kept mesh) lies under the first layer. */
-    private void firstLayerNote(File gcode) {
+    private void firstLayerNote(File gcode,int request) {
         File dir = BedMesh.directory(getFilesDir());
-        new Thread(() -> {
+        plateChecks.execute(() -> {
+            if (request != plateRequest) return;
             String words;
             try {
                 // How hard the file pushes the hot end, then (with a kept bed mesh) the bed under its first layer.
@@ -1086,8 +1125,11 @@ public final class SliceActivity extends Activity {
                 if (notes.isEmpty()) return;
                 words = String.join("\n\n", notes);
             } catch (IOException | RuntimeException | OutOfMemoryError unreadable) { return; }
-            main.post(() -> { if (!isDestroyed() && gcode.equals(sliced) && !resultText.getText().toString().contains(words)) resultText.append("\n\n" + words); });
-        }, "slice-first-layer").start();
+            main.post(() -> {
+                if (isDestroyed() || request != plateRequest || !gcode.equals(sliced)) return;
+                plateNotes.setText(words); plateNotes.setVisibility(View.VISIBLE);
+            });
+        });
     }
 
     /**
@@ -1124,12 +1166,13 @@ public final class SliceActivity extends Activity {
     }
 
     /** Shows the preview image the engine embedded (the one the printer's file list will show). */
-    private void showPreview(File gcode) {
+    private void showPreview(File gcode,int request) {
         worker.execute(() -> {
+            if (request != plateRequest) return;
             android.graphics.Bitmap image = null;
             try { GcodeInspector.Report report = GcodeInspector.inspect(gcode); image = ThumbnailDecoder.decode(report.thumbnail); } catch (Exception ignored) { }
             android.graphics.Bitmap shown = image;
-            main.post(() -> { if (!isDestroyed() && shown != null && gcode.equals(sliced)) { preview.setImageBitmap(shown); preview.setVisibility(View.VISIBLE); } });
+            main.post(() -> { if (!isDestroyed() && request == plateRequest && shown != null && gcode.equals(sliced)) { preview.setImageBitmap(shown); preview.setVisibility(View.VISIBLE); } });
         });
     }
 
@@ -1358,7 +1401,7 @@ public final class SliceActivity extends Activity {
                 models.clear(); models.addAll(all); showModels(); showProject(); showLayout();
                 String done = added ? "Added " + imported.size() + " model file" + (imported.size() == 1 ? "" : "s") + "; " + models.size() + " in all." + (customLayout ? " The layout is arranged automatically again; edit it to place the new ones." : "") : "Ready.";
                 status.setText(shownProblem != null ? shownProblem : done); status.setTextColor(shownProblem != null ? error : ink);
-                resultCard.setVisibility(View.GONE); updateButtons();
+                clearResult(); updateButtons();
             });
         });
     }
@@ -1390,7 +1433,7 @@ public final class SliceActivity extends Activity {
                 for (int i = 0; i < chosen.length; i++) if (!chosen[i]) { keep.add(models.get(i)); if (i < modelSlots.size()) keepSlots.add(modelSlots.get(i)); }
                 if (keep.size() == models.size()) return;
                 placements = null; supportBoxes = null; objectSettings.clear(); showObjectSettings();
-                if (keep.isEmpty()) { models.clear(); modelSlots.clear(); inspected = null; plate = 0; showModels(); showProject(); showLayout(); status.setText(""); updateButtons(); return; }
+                if (keep.isEmpty()) { clearResult(); models.clear(); modelSlots.clear(); inspected = null; plate = 0; showModels(); showProject(); showLayout(); status.setText(""); updateButtons(); return; }
                 busy = true; status.setText("Reading the remaining models…"); status.setTextColor(ink); updateButtons();
                 File meshRoot = new File(getCacheDir(), "slice-meshes"), meshDir = new File(meshRoot, Long.toString(System.nanoTime()));
                 ownFolders.add(meshDir);
@@ -1405,7 +1448,7 @@ public final class SliceActivity extends Activity {
                         busy = slicing;
                         if (shownRead == null) { status.setText("The remaining models could not be read again: " + why); status.setTextColor(error); updateButtons(); return; }
                         inspected = shownRead; plate = 0; models.clear(); models.addAll(keep); modelSlots.clear(); modelSlots.addAll(keepSlots);
-                        showModels(); showProject(); showLayout(); status.setText("Removed. " + models.size() + " model file" + (models.size() == 1 ? "" : "s") + " left."); status.setTextColor(ink); updateButtons();
+                        clearResult(); showModels(); showProject(); showLayout(); status.setText("Removed. " + models.size() + " model file" + (models.size() == 1 ? "" : "s") + " left."); status.setTextColor(ink); updateButtons();
                     });
                 });
             }

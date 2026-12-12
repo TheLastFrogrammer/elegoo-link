@@ -677,7 +677,7 @@ public final class RecordingsActivity extends Activity {
         if (!all) A11y.heading(label(charts, "Readings over time", 15, ink, true));
         LinearLayout choices = new LinearLayout(this); choices.setOrientation(LinearLayout.HORIZONTAL);
         HorizontalScrollView chooser = new HorizontalScrollView(this);
-        if (!all) { chooser.addView(choices); charts.addView(chooser,new LinearLayout.LayoutParams(-1,-2)); }
+        if (!all) { chooser.setHorizontalScrollBarEnabled(false); chooser.addView(choices); charts.addView(chooser,new LinearLayout.LayoutParams(-1,-2)); }
         List<View> shownCharts = new ArrayList<>(); List<Button> chips = new ArrayList<>();
         String[][] names = {{"Progress", "Progress"}, {"Layer", "Layer number"}, {"Temps", "Temperatures"}, {"Fans", "Fan speed"}, {"Speed", "Speed (as the printer reports it)"}};
         List<List<ChartView.Series>> series = Arrays.asList(
@@ -724,14 +724,15 @@ public final class RecordingsActivity extends Activity {
                 boolean on = i == chosen; shownCharts.get(i).setVisibility(on ? View.VISIBLE : View.GONE);
                 chips.get(i).setTextColor(on ? (dark ? 0xff0e1417 : Color.WHITE) : accent);
                 ((android.graphics.drawable.RippleDrawable) chips.get(i).getBackground()).getDrawable(0).setTint(on ? accent : (dark ? 0xff21343a : 0xffe2efed));
+                chips.get(i).setSelected(on);
                 A11y.state(chips.get(i), on ? "Chosen" : "");
             }
         };
         if (!all && !shownCharts.isEmpty()) {
             pick[0].run();
             attachPreview(charts, pictureTimes, k -> k);
-            label(charts, "Touch and drag to read values. Times are clock times on this phone; dashed lines are targets." + (pictureTimes.length > 0 ? " Ticks along the bottom are the camera pictures; the one from the moment you touch shows under the chart." : "")
-                + " Pinch with two fingers to zoom in on a stretch of time, move along it with two fingers, double-tap to see it all.", 12, muted, false);
+            label(charts, "Drag to read values. Dashed lines show targets. Times use your phone’s clock." + (pictureTimes.length > 0 ? " Ticks along the bottom are the camera pictures; the one from the moment you touch shows under the chart." : "")
+                + " Pinch to zoom, pan with two fingers or double-tap to reset.", 12, muted, false);
         } else if (!all) target.removeView(charts);
     }
 

@@ -78,7 +78,7 @@ public final class FeatureData {
     public static String fileSummary(String message, String storage, boolean haveList, int count, int offset, boolean fresh, boolean refreshing) {
         if (!haveList) return message;
         StringBuilder text = new StringBuilder();
-        if (!message.isEmpty() && !message.equals("Files received from printer.") && !message.startsWith("Loading")) text.append(message).append("\n");
+        if (!message.isEmpty() && !message.equals("Refresh to browse printer files.") && !message.equals("Files received from printer.") && !message.startsWith("Loading")) text.append(message).append("\n");
         text.append(storage.equals("local") ? "Internal storage" : "USB drive").append(" · ").append(count).append(count == 1 ? " file" : " files");
         if (offset > 0) text.append(" · from ").append(offset + 1);
         if (refreshing) text.append(" · refreshing…"); else if (!fresh) text.append(" · may be out of date, refresh before starting or deleting");

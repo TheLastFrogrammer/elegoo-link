@@ -128,6 +128,8 @@ public class ScreenshotTest {
                         service.recorder = new PrintRecorder(new File(context.getFilesDir(),"live-" + theme));
                         for (int m = 0; m < 30; m++) {
                             JSONObject sample = printing();
+                            sample.getJSONObject("machine_status").put("progress",Math.round(41f*m/29));
+                            sample.getJSONObject("print_status").put("current_layer",3*m);
                             sample.getJSONObject("extruder").put("temperature",Math.min(220,23+m*40));
                             sample.getJSONObject("heater_bed").put("temperature",Math.min(60,23+m*6));
                             service.recorder.update(1760000000000L+m*60000L,sample,"cloud","Bedroom");
@@ -172,7 +174,7 @@ public class ScreenshotTest {
         String suffix = "-" + theme + ".png";
         service.feedback="";
         service.filePage = new JSONObject("{file_list:[{filename:'M6_WASHERS-1.gcode',size:87341,layer:5,print_time:780},{filename:'Bracket_housing_rev_B_PETG_0.20mm_strength.gcode',size:3254177,layer:212,print_time:7450},{filename:'Cable_clip.gcode',size:264151,layer:64,print_time:1800}],total:3}");
-        service.filesAt=System.nanoTime();
+        service.fileMessage="Files received from printer."; service.filesAt=System.nanoTime();
         SpoolStore store = SpoolStore.at(new File(a.getFilesDir(),"spools.json"));
         for (TrayPlan.Tray tray : TrayPlan.trays(service.canvas))
             store.put(tray,1000,tray.trayId == 0 ? 72 : tray.trayId == 1 ? 620 : 310,System.currentTimeMillis());
@@ -183,10 +185,11 @@ public class ScreenshotTest {
             Method open=MainActivity.class.getDeclaredMethod("openSection",section.getClass());
             open.setAccessible(true); open.invoke(a,section);
             noArgs(a,"render");
+            ((android.widget.ScrollView)fieldOf(a,"mainScroll")).scrollTo(0,0);
             draw(a.getWindow().getDecorView(),width,height,new File(out,prefix+(i==0?"browser":"filament")+suffix));
         }
         android.content.SharedPreferences prefs=a.getSharedPreferences("workshop-settings",0);
-        prefs.edit().putBoolean(PageSection.KEY+"recording.charts",false).apply();
+        prefs.edit().putBoolean(PageSection.KEY+"recording.charts",false).putString("recordingMetric","Temps").apply();
         android.content.Intent intent = new android.content.Intent(a,RecordingsActivity.class)
                 .putExtra(RecordingsActivity.EXTRA_META,service.recorder.list().get(0).meta.getAbsolutePath());
         RecordingsActivity record=Robolectric.buildActivity(RecordingsActivity.class,intent).setup().get();
@@ -219,9 +222,54 @@ public class ScreenshotTest {
             for(int j:new int[]{0,1,5,0,5,4,1,2,6,1,6,5,4,5,6,4,6,7}) print.println("vertex "+corners[j]);
         }
         ((java.util.List<File>)fieldOf(slice,"models")).add(model);
+        Object slot=((java.util.List<?>)fieldOf(slice,"slots")).get(0);
+        String[] profiles={"Elegoo Centauri Carbon 2 0.4 mm","0.20 mm Standard","Generic PETG"};
+        int index=0;
+        for(Object choice:new Object[]{fieldOf(slice,"printerSpinner"),fieldOf(slice,"processSpinner"),fieldOf(slot,"preset")}) {
+            android.widget.Spinner picker=(android.widget.Spinner)choice;
+            picker.setOnItemSelectedListener(null);
+            picker.setAdapter(new android.widget.ArrayAdapter<String>(slice,android.R.layout.simple_spinner_item,new String[]{profiles[index++]}));
+        }
+        ((android.widget.TextView)fieldOf(slice,"status")).setText("Ready.");
         noArgs(slice,"showModels"); noArgs(slice,"updateButtons");
         Thread.sleep(200); org.robolectric.shadows.ShadowLooper.idleMainLooper();
         draw(slice.getWindow().getDecorView(),width,height,new File(out,prefix+"slicer"+suffix));
+        // Two previously sliced files stand in for the native engine's output. Exercise the real plate picker.
+        java.util.List<File> outputs = (java.util.List<File>)fieldOf(slice,"slicedFiles");
+        java.util.List<String> names = (java.util.List<String>)fieldOf(slice,"slicedNames");
+        java.util.List<String> summaries = (java.util.List<String>)fieldOf(slice,"plateFacts");
+        for (int i=1;i<=2;i++) {
+            String name="Bracket_plate"+i+".gcode";
+            File plate=new File(slice.getCacheDir(),name);
+            try(java.io.PrintWriter print=new java.io.PrintWriter(plate)) { print.println("; sample"); }
+            names.add(name); outputs.add(plate);
+            summaries.add(SliceActivity.describePlate(new NativeSlicer.Result(new JSONObject()
+                .put("gcode",name).put("print_time_s",i*3600).put("filament_g",i*32)),0));
+        }
+        android.widget.TextView notes=(android.widget.TextView)fieldOf(slice,"plateNotes");
+        View result=(View)fieldOf(slice,"resultCard");
+        result.setVisibility(View.VISIBLE);
+        ((android.widget.TextView)fieldOf(slice,"resultText")).setText("Bracket_plate1.gcode · 32 g\nBracket_plate2.gcode · 64 g\nPETG · 0.20 mm");
+        ((android.widget.Button)fieldOf(slice,"uploadPrint")).setText("Upload all 2 project plates");
+        Method plates=SliceActivity.class.getDeclaredMethod("showResultPlates",int.class);
+        plates.setAccessible(true); plates.invoke(slice,0);
+        notes.setText("First plate only"); notes.setVisibility(View.VISIBLE);
+        ((android.widget.Spinner)fieldOf(slice,"resultPlate")).setSelection(1);
+        Method choose=SliceActivity.class.getDeclaredMethod("showResultPlate",int.class);
+        choose.setAccessible(true); choose.invoke(slice,1);
+        org.junit.Assert.assertEquals("",notes.getText().toString());
+        org.junit.Assert.assertEquals(outputs.get(1),fieldOf(slice,"sliced"));
+        org.junit.Assert.assertTrue(((android.widget.TextView)fieldOf(slice,"plateSummary")).getText().toString().contains("64"));
+        noArgs(slice,"updateButtons");
+        View decor=slice.getWindow().getDecorView();
+        decor.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
+        decor.layout(0,0,width,height);
+        ((android.widget.ScrollView)fieldOf(slice,"scroll")).scrollTo(0,result.getTop());
+        draw(decor,width,height,new File(out,prefix+"result"+suffix));
+        noArgs(slice,"clearResult");
+        org.junit.Assert.assertTrue(outputs.isEmpty());
+        org.junit.Assert.assertEquals(View.GONE,result.getVisibility());
+
     }
 
     private static JSONObject idle() throws Exception {
