@@ -46,7 +46,7 @@ public final class RecordingsActivity extends Activity {
         setTheme(dark ? R.style.WorkshopDark : R.style.WorkshopLight);
         ink = dark ? 0xffe6eef1 : 0xff17252c; muted = dark ? 0xff9fb3bb : 0xff5a6d76; background = dark ? WorkshopUi.NIGHT : WorkshopUi.DAY;
         surface = dark ? WorkshopUi.PANEL : Color.WHITE; grid = dark ? 0xff2a3a40 : 0xffe1e6e6;
-        blue = dark ? 0xff3987e5 : 0xff2a78d6; orange = dark ? 0xffd95926 : 0xffeb6834; aqua = dark ? 0xff199e70 : 0xff149a69;
+        int[] thermal=LayerCharts.colours(dark); blue=thermal[0]; orange=thermal[1]; aqua=thermal[2];
         ScrollView scroll = new ScrollView(this); scroll.setBackgroundColor(background); scroll.setFitsSystemWindows(true);
         content = new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL); content.setPadding(dp(16), dp(16), dp(16), dp(24)); scroll.addView(content); target = content;
         LinearLayout root = new LinearLayout(this);

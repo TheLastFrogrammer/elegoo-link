@@ -163,6 +163,14 @@ public class ScreenshotTest {
             service.cloudReportedAt=service.cloudCheckedAt; service.trayReadResult(true,"");
             service.feedback=priorNotice;
             org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            JSONObject machine=service.cloudStatus.getJSONObject("machine_status");
+            machine.put("progress",100).put("sub_status",2077);
+            render.invoke(activity);
+            draw(screen,width,height,new File(out,prefix+"complete-"+theme+".png"));
+            android.widget.TextView dial=(android.widget.TextView)fieldOf(activity,"dialValue");
+            org.junit.Assert.assertEquals("100%",dial.getText().toString());
+            org.junit.Assert.assertTrue(dial.getPaint().measureText("100%")<=dial.getWidth()+1);
+            machine.put("progress",41).put("sub_status",2075);
             String[] names = {"print", "printer", "files", "history", "settings", "temps", "path", "finder"};
             for (int i = 0; i < names.length; i++) {
                 page.invoke(activity, i < 5 ? i : 0); render.invoke(activity);

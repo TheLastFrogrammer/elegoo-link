@@ -221,7 +221,7 @@ public final class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this); header.setOrientation(LinearLayout.HORIZONTAL); header.setGravity(Gravity.CENTER_VERTICAL); bar.addView(header);
         pageLabel = new TextView(this);
         pageLabel.setTextSize(21); pageLabel.setTypeface(Typeface.DEFAULT_BOLD); pageLabel.setTextColor(INK);
-        pageLabel.setPadding(0,0,dp(12),0); pageLabel.setVisibility(View.GONE);
+        pageLabel.setPadding(0,0,dp(10),0); pageLabel.setVisibility(View.GONE);
         A11y.heading(pageLabel); header.addView(pageLabel,new LinearLayout.LayoutParams(-2,-2));
         title = new TextView(this); title.setText("Link Workshop");
         title.setTextSize(20); title.setTextColor(INK); title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -431,7 +431,7 @@ public final class MainActivity extends Activity {
         dialFrame.addView(dialValue,new FrameLayout.LayoutParams(inside,inside,Gravity.CENTER));
         dialFrame.setVisibility(View.GONE);
         // Stack the estimate when large type or a narrow screen would squeeze the percentage.
-        LinearLayout percentRow = new LinearLayout(this); boolean stackEstimate = getResources().getConfiguration().fontScale >= 1.25f || getResources().getConfiguration().screenWidthDp < 370;
+        LinearLayout percentRow = new LinearLayout(this); boolean stackEstimate = getResources().getConfiguration().fontScale >= 1.15f || getResources().getConfiguration().screenWidthDp < 410;
         percentRow.setOrientation(stackEstimate ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL); percentRow.setGravity(Gravity.BOTTOM); heroText.addView(percentRow);
         percentText = label(percentRow, "", 34, INK, true); percentText.setLayoutParams(stackEstimate ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
         doneText = label(percentRow, "", 14, MUTED, false); doneText.setLayoutParams(new LinearLayout.LayoutParams(-2, -2)); doneText.setGravity(Gravity.END); doneText.setPadding(stackEstimate ? 0 : dp(8), 0, 0, stackEstimate ? 0 : dp(12));
@@ -541,7 +541,7 @@ public final class MainActivity extends Activity {
             if (current != null) intent.putExtra(RecordingsActivity.EXTRA_META, current.meta.getAbsolutePath());
             startActivity(intent);
         }, false);
-        LinearLayout tiles = new LinearLayout(this); tiles.setOrientation(getResources().getConfiguration().fontScale >= 1.5f ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL); tilesRow = tiles;
+        LinearLayout tiles = new LinearLayout(this); tiles.setOrientation(compactDashboard() ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL); tilesRow = tiles;
         LinearLayout.LayoutParams tilesLayout = new LinearLayout.LayoutParams(-1, -2); tilesLayout.topMargin = dp(12); currentSection.addView(tiles, tilesLayout);
         tileNozzle = tile(tiles, "Nozzle", 0); tileBed = tile(tiles, "Bed", dp(8)); tileChamber = tile(tiles, "Chamber", dp(8));
         // One quiet list for everything around the job, instead of rows of buttons: each row opens a screen or a menu, never
@@ -982,11 +982,7 @@ public final class MainActivity extends Activity {
         }
     }
     private Bitmap decodeThumbnail(String data) {
-        if (data == null || data.isEmpty()) return null;
-        try {
-            byte[] bytes = android.util.Base64.decode(data.contains(",") ? data.substring(data.indexOf(',') + 1) : data, android.util.Base64.DEFAULT);
-            return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-        } catch (IllegalArgumentException invalid) { return null; }
+        return ThumbnailDecoder.decodeBase64(data);
     }
     /** What the printer reports about one past print: its own record, a preview if the file is still there, and the detail query's answer. */
     private void historyDetail(JSONObject row) {
@@ -3867,6 +3863,12 @@ public final class MainActivity extends Activity {
         if (!headingText.contentEquals(pageLabel.getText())) pageLabel.setText(headingText);
         pageLabel.setVisibility(heading ? View.VISIBLE : View.GONE);
         title.setTextSize(heading ? 14 : 21); title.setTextColor(heading ? MUTED : INK);
+        if (heading != (title.getCompoundDrawablesRelative()[0]!=null)) {
+            GradientDrawable rule=new GradientDrawable(); rule.setColor(MUTED); rule.setAlpha(130);
+            rule.setBounds(0,0,dp(1),dp(14));
+            title.setCompoundDrawablesRelative(heading ? rule : null,null,null,null);
+            title.setCompoundDrawablePadding(heading ? dp(10) : 0);
+        }
         title.setText(canSwitch ? name + " ▾" : name); title.setClickable(canSwitch);
         title.setContentDescription(canSwitch ? name + ", switch printer" : name); identity.setText(model);
         String reachText = Showcase.running() ? "" : StatusPresentation.reach(ready, ready && printer.pinProbe(), cloud, cloud && printer.cloudOnline != 0, cloudOk,
@@ -3921,7 +3923,9 @@ public final class MainActivity extends Activity {
         if (printing && print != null) {
             long remaining = FinishTimes.left(machine, print);
             int layers = print.optInt("total_layer", 0);
-            job.setText(StatusPresentation.clean(print.optString("filename", "Current print")).replaceFirst("(?i)\\.gcode$", ""));
+            String jobName = StatusPresentation.clean(print.optString("filename", "Current print")).replaceFirst("(?i)\\.gcode$", "");
+            job.setText(jobName.replace("_","_\u200b").replace("-","-\u200b"));
+            job.setContentDescription(jobName);
             // Layer and times in the tiles under the bar; the finish time on the clock beside the percentage.
             long elapsed = printer == null || printer.recorder == null ? -1 : printer.recorder.elapsedSeconds(android.os.SystemClock.elapsedRealtime());
             // Elapsed comes from this phone's recording of the print; without one the tile steps aside rather than show a dash.
@@ -3937,6 +3941,7 @@ public final class MainActivity extends Activity {
             printNotes.setText(notes); printNotes.setVisibility(notes.isEmpty() ? View.GONE : View.VISIBLE);
             detail.setText(live ? "" : "Showing the last reading. Controls wait for an update.");
         } else {
+            job.setContentDescription(null);
             job.setText(snapshot.length() == 0 ? (cloud || ready ? "" : "Connect in Settings, or sign in to Elegoo to watch through the cloud.") : "No active print.");
             doneText.setText("");
             detail.setText("");
@@ -5106,7 +5111,8 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 // The recording page's palette (validated for both themes): nozzle blue, bed orange, chamber aqua; dashed lines are targets.
-                int blue = darkChart ? 0xff3987e5 : 0xff2a78d6, orange = darkChart ? 0xffd95926 : 0xffeb6834, aqua = darkChart ? 0xff199e70 : 0xff149a69;
+                int[] colors=LayerCharts.colours(darkChart);
+                int blue=colors[0], orange=colors[1], aqua=colors[2];
                 double[] t = RecordingsActivity.column(read, "elapsed_s");
                 telemetryChart.set("Temperatures", " °C", t, java.util.Arrays.asList(
                     new ChartView.Series("Nozzle", blue, RecordingsActivity.column(read, "nozzle_c"), false), new ChartView.Series("Nozzle target", blue, RecordingsActivity.column(read, "nozzle_target_c"), true),
@@ -5148,8 +5154,8 @@ public final class MainActivity extends Activity {
         GradientDrawable background = new GradientDrawable(); background.setColor(SURFACE); background.setCornerRadius(dp(16)); tile.setBackground(background);
         TextView name = new TextView(this); name.setText(caption); name.setTextSize(12); name.setTextColor(MUTED); tile.addView(name);
         if (row==tilesRow || row==machineTiles) {
-            int color = caption.equals("Nozzle") ? (dark?0xffffb975:0xffab5406) :
-                caption.equals("Bed") ? (dark?0xff88c5ff:0xff2563a7) : (dark?0xffbcacff:0xff7048bf);
+            int[] palette = LayerCharts.colours(dark);
+            int color=palette[caption.equals("Nozzle") ? 0 : caption.equals("Bed") ? 1 : 2];
             GradientDrawable mark=new GradientDrawable(); mark.setColor(color); mark.setShape(GradientDrawable.OVAL);
             mark.setBounds(0,0,dp(6),dp(6)); name.setCompoundDrawablesRelative(mark,null,null,null);
             name.setCompoundDrawablePadding(dp(5));
@@ -5157,6 +5163,14 @@ public final class MainActivity extends Activity {
         TextView value = new TextView(this); value.setText("—"); value.setTextSize(20); value.setTextColor(INK); value.setTypeface(Typeface.DEFAULT, Typeface.BOLD); value.setFontFeatureSettings("tnum"); value.setPadding(0,dp(3),0,0); tile.addView(value);
         tile.setFocusable(true); name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         boolean stacked = row.getOrientation() == LinearLayout.VERTICAL; // at large font sizes the tiles stack instead of breaking words
+        if (stacked && (row==machineTiles || row==statsRow || row==tilesRow)
+                && getResources().getConfiguration().fontScale<=1.6f && getResources().getConfiguration().screenWidthDp>=330) {
+            tile.setOrientation(LinearLayout.HORIZONTAL);
+            tile.setGravity(Gravity.CENTER_VERTICAL);
+            name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+            value.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1.15f));
+            value.setGravity(Gravity.END); value.setPadding(dp(4),0,0,0);
+        }
         LinearLayout.LayoutParams layout = stacked ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -1, 1);   // side by side: all as tall as the tallest
         if (stacked) layout.topMargin = gap == 0 ? 0 : dp(8); else layout.leftMargin = gap;
         row.addView(tile, layout);

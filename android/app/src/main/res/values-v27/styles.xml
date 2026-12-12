@@ -1,6 +1,6 @@
 <resources>
     <style name="WorkshopLight" parent="WorkshopLightBase">
-        <item name="android:navigationBarColor">#EDF3F4</item>
+        <item name="android:navigationBarColor">#F0F3F7</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>
     <style name="WorkshopDark" parent="WorkshopDarkBase">
