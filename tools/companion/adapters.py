@@ -155,7 +155,9 @@ cloud.profile = Profile(ELEGOO_FIELDS,False,'cloud',('session','serial'),('push'
 
 def registry():
     from octoprint_driver import OctoPrint
+    from phone import Phone
     reg = Registry()
+    reg.register('workshop-phone',Phone)
     reg.register('elegoo-lan',Local)
     reg.register('elegoo-cloud',cloud)
     reg.register('moonraker',Moonraker)

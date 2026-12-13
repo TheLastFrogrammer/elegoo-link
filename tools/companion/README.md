@@ -1,6 +1,10 @@
-# Link Workshop Companion 0.5 · Multi-printer preview
+# Link Workshop Companion 0.6 · Multi-printer preview
 
 Run the monitor on a desktop, home server or Raspberry Pi. The service can show several printers on one authenticated browser dashboard. Link Workshop Preview 0.105.13 continues to see the selected primary printer through Settings → Pi companion. Only that printer is associated with the optional FLIR stream. Monitoring is read-only. The phone still handles commands, uploads and the native printer camera.
+
+## Choose where to host
+
+[Phone, client and hybrid setup](ROLES.md) covers the Android host, Termux, PC and Raspberry Pi options. If Link Workshop already follows the printer on your phone, enable **Other apps** there. Open the displayed address in a second browser or use the paired workshop-phone adapter. This keeps one printer connection. An independent companion can also run directly against a printer while Android acts as its client.
 
 ## Version 0.5
 

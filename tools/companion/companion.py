@@ -274,11 +274,12 @@ def server(host, port, password, frames, printer=None, history=None, fleet=None)
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--bind', default='127.0.0.1', help='Private IPv4 address, defaults to local only')
-    p.add_argument('--port', type=int, default=8765)
+    p.add_argument('--port', type=int, help='8765 by default, 8766 with --phone-session')
     mode = p.add_mutually_exclusive_group()
     mode.add_argument('--drivers',action='store_true',help='List built-in adapters and their option names')
     mode.add_argument('--demo', action='store_true', help='Simulated printer and camera, no device connections')
     mode.add_argument('--config', help='Version 2 printer fleet JSON')
+    mode.add_argument('--phone-session',help='Read a paired Link Workshop Android host')
     mode.add_argument('--printer', metavar='HOST', help='Optional LAN printer address')
     p.add_argument('--serial', help='Serial number of the LAN printer')
     p.add_argument('--no-camera', action='store_true', help='Disable all image capture')
@@ -287,6 +288,10 @@ def main(argv=None):
     p.add_argument('--archive', metavar='FILE', help='Persist seven days of samples in SQLite. Enables history.')
     p.add_argument('--check',action='store_true',help='Validate --config without starting monitors')
     args = p.parse_args(argv)
+    if args.port is None:
+        args.port = 8766 if args.phone_session else 8765
+    if not 0 <= args.port <= 65535:
+        p.error('Port must be between 0 and 65535')
     if args.drivers:
         import adapters, cameras
         def catalog(reg):
@@ -305,6 +310,10 @@ def main(argv=None):
     try:
         if args.config:
             fleet = Fleet.load(args.config,args.history,enable_cameras=not args.no_camera)
+        elif args.phone_session:
+            from phone import Phone
+            driver = Phone(dict(session=args.phone_session))
+            fleet = Fleet({'phone':('Phone host','workshop-phone',driver)},'phone',args.history)
         elif args.printer:
             monitor = Local(dict(host=args.printer,serial=args.serial))
         if args.check:
@@ -315,7 +324,11 @@ def main(argv=None):
     stop = threading.Event()
     password = os.getenv('WORKSHOP_PREVIEW_PASSWORD') or getpass.getpass('Companion preview password: ')
     history = History() if args.history else None
-    with server(args.bind, args.port, password, frames, monitor, history, fleet) as httpd:
+    try:
+        listener = server(args.bind, args.port, password, frames, monitor, history, fleet)
+    except OSError:
+        p.error('Cannot listen here. Check the bind address and choose a free port. Android hosting usually uses 8765.')
+    with listener as httpd:
         if args.archive:
             import sqlite3
             from archive import Archive
